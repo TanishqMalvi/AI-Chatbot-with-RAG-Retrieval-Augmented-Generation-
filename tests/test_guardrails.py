@@ -5,6 +5,7 @@ from __future__ import annotations
 from app.guardrails.input_guard import (
     _regex_redact,
     detect_prompt_injection,
+    redact_pii,
     sanitize_input,
 )
 from app.guardrails.output_guard import (
@@ -66,6 +67,36 @@ class TestPIIRedaction:
         text, types = _regex_redact(clean)
         assert text == clean
         assert types == []
+
+    def test_clinical_content_and_source_names_pass_through(self, monkeypatch):
+        from app.guardrails import input_guard
+
+        class Analyzer:
+            def __init__(self):
+                self.entities = None
+
+            def analyze(self, *, text, language, entities):
+                self.entities = entities
+                return []
+
+        analyzer = Analyzer()
+        monkeypatch.setattr(input_guard, "_get_presidio", lambda: (analyzer, object()))
+        examples = (
+            "start 500 mg daily, titrate to 2000 mg/day, HbA1c every 3 months",
+            "diabetes_management.md",
+        )
+
+        for text in examples:
+            redacted, _ = redact_pii(text)
+            assert redacted == text
+
+        assert analyzer.entities == [
+            "EMAIL_ADDRESS",
+            "PHONE_NUMBER",
+            "US_SSN",
+            "CREDIT_CARD",
+            "PERSON",
+        ]
 
 
 class TestSanitizeInput:

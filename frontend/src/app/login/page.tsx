@@ -1,9 +1,11 @@
 "use client";
 import React, { useState, useEffect } from "react";
+import { AlertCircle, Bot } from "lucide-react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { authApi } from "../../lib/api";
+import { authApi, getApiErrorMessage, classifyError } from "../../lib/api";
 import { GlassCard } from "../../components/ui/GlassCard";
+import { SystemStatus } from "../../components/ui/SystemStatus";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -12,6 +14,18 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [mounted, setMounted] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
+  const [retryCount, setRetryCount] = useState(0);
+
+  const validate = () => {
+    const errs: { email?: string; password?: string } = {};
+    if (!email.trim()) errs.email = "Email is required.";
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) errs.email = "Enter a valid email address.";
+    if (!password) errs.password = "Password is required.";
+    setFieldErrors(errs);
+    return Object.keys(errs).length === 0;
+  };
 
   useEffect(() => {
     setMounted(true);
@@ -22,55 +36,84 @@ export default function LoginPage() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim() || !password) {
-      setError("Please enter both email and password.");
-      return;
-    }
+    if (!validate()) return;
     setLoading(true);
     setError("");
     try {
       await authApi.login(email.trim(), password);
       router.replace("/chat");
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Login failed. Is the backend running?");
+      const { kind } = classifyError(err);
+      setError(
+        kind === "auth"
+          ? "Invalid email or password."
+          : getApiErrorMessage(err, "Login failed. Please try again."),
+      );
+      if (kind === "network" || kind === "timeout") setRetryCount((c) => c + 1);
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div style={{
-      minHeight: "100vh",
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      background: "var(--color-bg)",
-      fontFamily: "var(--font-body)",
-      position: "relative",
-      overflow: "hidden",
-    }}>
+    <div
+      style={{
+        minHeight: "100vh",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        background: "var(--color-bg)",
+        fontFamily: "var(--font-body)",
+        position: "relative",
+        overflow: "hidden",
+      }}
+    >
       {/* Animated background orbs */}
-      <div style={{
-        position: "absolute", top: "15%", left: "20%",
-        width: 480, height: 480,
-        background: "radial-gradient(circle, rgba(0,212,255,0.12) 0%, transparent 70%)",
-        borderRadius: "50%", filter: "blur(40px)", pointerEvents: "none",
-        animation: "orb1 8s ease-in-out infinite",
-      }} />
-      <div style={{
-        position: "absolute", bottom: "10%", right: "15%",
-        width: 420, height: 420,
-        background: "radial-gradient(circle, rgba(123,97,255,0.15) 0%, transparent 70%)",
-        borderRadius: "50%", filter: "blur(40px)", pointerEvents: "none",
-        animation: "orb2 10s ease-in-out infinite",
-      }} />
-      <div style={{
-        position: "absolute", top: "60%", left: "60%",
-        width: 300, height: 300,
-        background: "radial-gradient(circle, rgba(0,229,160,0.08) 0%, transparent 70%)",
-        borderRadius: "50%", filter: "blur(30px)", pointerEvents: "none",
-        animation: "orb1 12s ease-in-out infinite reverse",
-      }} />
+      <div
+        style={{
+          position: "absolute",
+          top: "15%",
+          left: "20%",
+          width: 480,
+          height: 480,
+          background:
+            "radial-gradient(circle, rgba(0,212,255,0.12) 0%, transparent 70%)",
+          borderRadius: "50%",
+          filter: "blur(40px)",
+          pointerEvents: "none",
+          animation: "orb1 8s ease-in-out infinite",
+        }}
+      />
+      <div
+        style={{
+          position: "absolute",
+          bottom: "10%",
+          right: "15%",
+          width: 420,
+          height: 420,
+          background:
+            "radial-gradient(circle, rgba(123,97,255,0.15) 0%, transparent 70%)",
+          borderRadius: "50%",
+          filter: "blur(40px)",
+          pointerEvents: "none",
+          animation: "orb2 10s ease-in-out infinite",
+        }}
+      />
+      <div
+        style={{
+          position: "absolute",
+          top: "60%",
+          left: "60%",
+          width: 300,
+          height: 300,
+          background:
+            "radial-gradient(circle, rgba(0,229,160,0.08) 0%, transparent 70%)",
+          borderRadius: "50%",
+          filter: "blur(30px)",
+          pointerEvents: "none",
+          animation: "orb1 12s ease-in-out infinite reverse",
+        }}
+      />
 
       <style>{`
         @keyframes orb1 {
@@ -160,51 +203,94 @@ export default function LoginPage() {
       `}</style>
 
       {/* Card */}
-      <GlassCard style={{
-        width: "100%", maxWidth: 440,
-        margin: "0 20px",
-        background: "rgba(14,22,33,0.85)",
-        backdropFilter: "blur(24px)",
-        WebkitBackdropFilter: "blur(24px)",
-        border: "1px solid rgba(255,255,255,0.08)",
-        borderRadius: 20,
-        padding: "40px 36px",
-        boxShadow: "0 24px 80px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.06)",
-        animation: mounted ? "fadeSlideUp 0.55s ease-out" : "none",
-        position: "relative",
-        overflow: "hidden",
-      }}>
+      <GlassCard
+        style={{
+          width: "100%",
+          maxWidth: 440,
+          margin: "0 20px",
+          background: "rgba(14,22,33,0.85)",
+          backdropFilter: "blur(24px)",
+          WebkitBackdropFilter: "blur(24px)",
+          border: "1px solid rgba(255,255,255,0.08)",
+          borderRadius: 20,
+          padding: "40px 36px",
+          boxShadow:
+            "0 24px 80px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.06)",
+          animation: mounted ? "fadeSlideUp 0.55s ease-out" : "none",
+          position: "relative",
+          overflow: "hidden",
+        }}
+      >
         {/* Card inner top shimmer */}
-        <div style={{
-          position: "absolute", top: 0, left: 0, right: 0, height: 1,
-          background: "linear-gradient(90deg, transparent, rgba(0,212,255,0.3), transparent)",
-        }} />
+        <div
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 1,
+            background:
+              "linear-gradient(90deg, transparent, rgba(0,212,255,0.3), transparent)",
+          }}
+        />
 
         {/* Logo */}
         <div style={{ textAlign: "center", marginBottom: 32 }}>
-          <div style={{
-            width: 72, height: 72,
-            borderRadius: 18,
-            background: "linear-gradient(135deg, #00D4FF, #7B61FF)",
-            display: "flex", alignItems: "center", justifyContent: "center",
-            fontSize: 32, margin: "0 auto 16px",
-            animation: "logoFloat 3s ease-in-out infinite, logoPulse 3s ease-in-out infinite",
-            boxShadow: "0 8px 32px rgba(0,212,255,0.3)",
-          }}>🧠</div>
-          <h1 style={{
-            fontFamily: "var(--font-display)",
-            fontSize: 26, fontWeight: 700,
-            background: "linear-gradient(135deg, #00D4FF, #7B61FF)",
-            WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent",
-            backgroundClip: "text", marginBottom: 6, letterSpacing: "-0.03em",
-          }}>HealthTech RAG</h1>
-          <p style={{ color: "#64748B", fontSize: 13 }}>AI-Powered Medical Assistant</p>
+          <div
+            style={{
+              width: 72,
+              height: 72,
+              borderRadius: 18,
+              background: "linear-gradient(135deg, #00D4FF, #7B61FF)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              fontSize: 32,
+              margin: "0 auto 16px",
+              animation:
+                "logoFloat 3s ease-in-out infinite, logoPulse 3s ease-in-out infinite",
+              boxShadow: "0 8px 32px rgba(0,212,255,0.3)",
+            }}
+          >
+            <Bot size={34} color="white" aria-hidden="true" />
+          </div>
+          <h1
+            style={{
+              fontFamily: "var(--font-display)",
+              fontSize: 26,
+              fontWeight: 700,
+              background: "linear-gradient(135deg, #00D4FF, #7B61FF)",
+              WebkitBackgroundClip: "text",
+              WebkitTextFillColor: "transparent",
+              backgroundClip: "text",
+              marginBottom: 6,
+              letterSpacing: "-0.03em",
+            }}
+          >
+            HealthTech RAG
+          </h1>
+          <p style={{ color: "#64748B", fontSize: 13 }}>
+            AI-Powered Medical Assistant
+          </p>
         </div>
 
-        <form onSubmit={handleLogin} style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+        <form
+          onSubmit={handleLogin}
+          style={{ display: "flex", flexDirection: "column", gap: 20 }}
+        >
           {/* Email */}
           <div>
-            <label style={{ display: "block", fontSize: 11, fontWeight: 600, color: "#94A3B8", marginBottom: 8, textTransform: "uppercase", letterSpacing: "0.08em" }}>
+            <label
+              style={{
+                display: "block",
+                fontSize: 11,
+                fontWeight: 600,
+                color: "#94A3B8",
+                marginBottom: 8,
+                textTransform: "uppercase",
+                letterSpacing: "0.08em",
+              }}
+            >
               Email
             </label>
             <input
@@ -213,70 +299,152 @@ export default function LoginPage() {
               className="login-input"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              onBlur={validate}
               placeholder="you@example.com"
               autoComplete="email"
+              aria-invalid={!!fieldErrors.email}
+              aria-describedby={fieldErrors.email ? "email-error" : undefined}
             />
+            {fieldErrors.email && (
+              <p id="email-error" role="alert" style={{ fontSize: 11, color: "#FF8FA3", marginTop: 6 }}>{fieldErrors.email}</p>
+            )}
           </div>
 
           {/* Password */}
           <div>
-            <label style={{ display: "block", fontSize: 11, fontWeight: 600, color: "#94A3B8", marginBottom: 8, textTransform: "uppercase", letterSpacing: "0.08em" }}>
+            <label
+              style={{
+                display: "block",
+                fontSize: 11,
+                fontWeight: 600,
+                color: "#94A3B8",
+                marginBottom: 8,
+                textTransform: "uppercase",
+                letterSpacing: "0.08em",
+              }}
+            >
               Password
             </label>
-            <input
-              id="password"
-              type="password"
-              className="login-input"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              autoComplete="current-password"
-            />
+            <div style={{ position: "relative" }}>
+              <input
+                id="password"
+                type={showPassword ? "text" : "password"}
+                className="login-input"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                onBlur={validate}
+                placeholder="••••••••"
+                autoComplete="current-password"
+                aria-invalid={!!fieldErrors.password}
+                aria-describedby={fieldErrors.password ? "password-error" : undefined}
+                style={{ paddingRight: 64 }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((s) => !s)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-pressed={showPassword}
+                style={{
+                  position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)",
+                  background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.12)",
+                  borderRadius: 6, color: "#CBD5E1", fontSize: 11, padding: "4px 8px", cursor: "pointer",
+                }}
+              >
+                {showPassword ? "Hide" : "Show"}
+              </button>
+            </div>
+            {fieldErrors.password && (
+              <p id="password-error" role="alert" style={{ fontSize: 11, color: "#FF8FA3", marginTop: 6 }}>{fieldErrors.password}</p>
+            )}
           </div>
 
           {/* Error */}
           {error && (
-            <div style={{
-              fontSize: 12, color: "#FF4D6A",
-              background: "rgba(255,77,106,0.08)",
-              border: "1px solid rgba(255,77,106,0.2)",
-              borderRadius: 10, padding: "10px 14px",
-              animation: "shake 0.4s ease",
-            }}>
-              ⚠️ {error}
+            <div
+              style={{
+                fontSize: 12,
+                color: "#FF4D6A",
+                background: "rgba(255,77,106,0.08)",
+                border: "1px solid rgba(255,77,106,0.2)",
+                borderRadius: 10,
+                padding: "10px 14px",
+                animation: "shake 0.4s ease",
+              }}
+            >
+              <AlertCircle size={16} aria-hidden="true" /> {error}
+              {retryCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => { setError(""); setRetryCount(0); }}
+                  aria-label="Retry login"
+                  style={{ marginLeft: 10, background: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.2)", borderRadius: 6, color: "#F8FAFC", fontSize: 11, padding: "3px 10px", cursor: "pointer" }}
+                >
+                  Retry
+                </button>
+              )}
             </div>
           )}
 
           {/* Submit */}
           <button type="submit" className="login-btn" disabled={loading}>
             {loading ? (
-              <span style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
-                <span style={{ display: "inline-block", animation: "spin 0.8s linear infinite" }}>⏳</span>
+              <span
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 8,
+                }}
+              >
+                <span
+                  style={{
+                    display: "inline-block",
+                    animation: "spin 0.8s linear infinite",
+                  }}
+                >
+                  ⏳
+                </span>
                 Signing in…
               </span>
-            ) : "Sign In →"}
+            ) : (
+              "Sign In →"
+            )}
           </button>
         </form>
 
         {/* Signup link */}
-        <div style={{ marginTop: 24, textAlign: "center", fontSize: 13, color: "#94A3B8" }}>
-          Don't have an account? <Link href="/signup" style={{ color: "#00D4FF", textDecoration: "none", fontWeight: 500 }}>Sign up</Link>
+        <div
+          style={{
+            marginTop: 24,
+            textAlign: "center",
+            fontSize: 13,
+            color: "#94A3B8",
+          }}
+        >
+          Don&apos;t have an account?{" "}
+          <Link
+            href="/signup"
+            style={{
+              color: "#00D4FF",
+              textDecoration: "none",
+              fontWeight: 500,
+            }}
+          >
+            Sign up
+          </Link>
         </div>
 
-        {/* Footer stats */}
-        <div style={{ marginTop: 28, display: "flex", justifyContent: "center", gap: 10, flexWrap: "wrap" }}>
-          <div className="stat-chip">
-            <div className="stat-dot" style={{ background: "#00E5A0" }} />
-            <span>Ollama Running</span>
-          </div>
-          <div className="stat-chip">
-            <div className="stat-dot" style={{ background: "#00D4FF" }} />
-            <span>llama3.2</span>
-          </div>
-          <div className="stat-chip">
-            <div className="stat-dot" style={{ background: "#7B61FF" }} />
-            <span>ChromaDB</span>
-          </div>
+        {/* Real service status from /health */}
+        <div
+          style={{
+            marginTop: 28,
+            display: "flex",
+            justifyContent: "center",
+            gap: 10,
+            flexWrap: "wrap",
+          }}
+        >
+          <SystemStatus />
         </div>
       </GlassCard>
     </div>

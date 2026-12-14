@@ -23,20 +23,43 @@ settings = get_settings()
 
 _presidio_analyzer = None
 _presidio_anonymizer = None
+_presidio_unavailable = False
+_PII_ENTITIES = (
+    "EMAIL_ADDRESS",
+    "PHONE_NUMBER",
+    "US_SSN",
+    "CREDIT_CARD",
+    "PERSON",
+)
 
 
 def _get_presidio():
     """Lazy-load Presidio to avoid import overhead on startup."""
-    global _presidio_analyzer, _presidio_anonymizer
-    if _presidio_analyzer is None:
+    global _presidio_analyzer, _presidio_anonymizer, _presidio_unavailable
+    if _presidio_analyzer is None and not _presidio_unavailable:
         try:
+            import spacy  # type: ignore
+
+            # Prevent Presidio from triggering a large runtime spaCy download when
+            # the configured model has not been pre-installed (fall back to regex).
+            # Default is en_core_web_sm (~12MB vs ~560MB for en_core_web_lg) to fit
+            # Render free-tier RAM/image limits; override with SPACY_MODEL.
+            if not spacy.util.is_package(settings.spacy_model):
+                _presidio_unavailable = True
+                logger.warning(
+                    "presidio_not_available",
+                    reason=f"required spaCy model {settings.spacy_model} unavailable; using regex fallback",
+                )
+                return None, None
+
             from presidio_analyzer import AnalyzerEngine  # type: ignore
             from presidio_anonymizer import AnonymizerEngine  # type: ignore
 
             _presidio_analyzer = AnalyzerEngine()
             _presidio_anonymizer = AnonymizerEngine()
         except Exception as exc:
-            logger.warning("presidio_not_available", error=str(exc))
+            _presidio_unavailable = True
+            logger.warning("presidio_not_available", error_type=type(exc).__name__)
     return _presidio_analyzer, _presidio_anonymizer
 
 
@@ -53,14 +76,18 @@ def redact_pii(text: str) -> tuple[str, list[str]]:
     analyzer, anonymizer = _get_presidio()
     if analyzer and anonymizer:
         try:
-            results = analyzer.analyze(text=text, language="en")
+            results = analyzer.analyze(
+                text=text,
+                language="en",
+                entities=list(_PII_ENTITIES),
+            )
             entity_types = list({r.entity_type for r in results})
             if results:
                 anonymized = anonymizer.anonymize(text=text, analyzer_results=results)
                 return anonymized.text, entity_types
             return text, []
         except Exception as exc:
-            logger.warning("presidio_redaction_failed", error=str(exc))
+            logger.warning("presidio_redaction_failed", error_type=type(exc).__name__)
 
     # Regex fallback
     return _regex_redact(text)

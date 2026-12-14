@@ -4,22 +4,23 @@ Retrieval module: vector search + cross-encoder reranking.
 Blueprint Â§6-7:
 - Retrieve k=20 candidates via cosine similarity.
 - Apply row-level ACL filter BEFORE retrieval.
-- Rerank to top 5-8 with bge-reranker-large.
+- Rerank with cross-encoder/ms-marco-MiniLM-L-6-v2.
 """
 
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from spellchecker import SpellChecker
-
 import structlog
 from langchain_core.documents import Document
+from spellchecker import SpellChecker
 
 from app.config import get_settings
+from app.embeddings.embedder import get_embedder
 from app.vectordb.client import get_vector_store
 
 logger = structlog.get_logger(__name__)
@@ -27,6 +28,7 @@ settings = get_settings()
 
 _MIN_WORD_LENGTH = 3
 _spell_checker: SpellChecker | None = None
+_reranker_initialization_error: Exception | None = None
 
 
 def _get_spell_checker() -> SpellChecker:
@@ -62,6 +64,9 @@ def _build_acl_filter(user_roles: list[str]) -> dict[str, Any] | None:
 @lru_cache(maxsize=1)
 def _get_cross_encoder():
     """Load the cross-encoder reranker once and reuse it across requests."""
+    if _reranker_initialization_error is not None:
+        raise RuntimeError("The reranker failed during startup.") from _reranker_initialization_error
+
     from sentence_transformers import CrossEncoder  # type: ignore
 
     logger.info("loading_reranker_model", model=settings.reranker_model)
@@ -69,6 +74,18 @@ def _get_cross_encoder():
         settings.reranker_model,
         local_files_only=settings.reranker_local_files_only,
     )
+
+
+def warm_reranker() -> None:
+    """Load and execute the reranker once during startup."""
+    global _reranker_initialization_error
+    try:
+        _get_cross_encoder().predict([("warm up", "warm up")])
+        _reranker_initialization_error = None
+    except Exception as exc:
+        _reranker_initialization_error = exc
+        logger.error("reranker_warmup_failed", error_type=type(exc).__name__)
+        raise
 
 
 def _docs_to_chunks(docs: list[Document], scores: list[float] | None = None) -> list[RetrievedChunk]:
@@ -118,7 +135,7 @@ def normalize_query(query: str) -> tuple[str, list[tuple[str, str]]]:
             if fixed and fixed != stripped:
                 corrected = word.replace(stripped, fixed)
                 corrections.append((stripped, fixed))
-                logger.info("query_spell_corrected", original=stripped, corrected=fixed)
+                logger.info("query_spell_corrected")
                 corrected_words.append(corrected)
                 continue
 
@@ -128,9 +145,7 @@ def normalize_query(query: str) -> tuple[str, list[tuple[str, str]]]:
     if normalized != query:
         logger.info(
             "query_normalized",
-            original=query,
-            normalized=normalized,
-            corrections=corrections,
+            correction_count=len(corrections),
         )
     return normalized, corrections
 
@@ -153,17 +168,49 @@ def retrieve(
 
     logger.info(
         "vector_retrieval",
-        query_preview=query[:80],
+        query_length=len(query),
         user_roles=user_roles,
         top_k=k,
         acl_filter=str(acl_filter)[:120],
-        corrections=corrections,
+        correction_count=len(corrections),
     )
 
-    results: list[tuple[Document, float]] = store.similarity_search_with_relevance_scores(
-        query,
-        k=k,
-        filter=acl_filter,
+    embedding_started = time.perf_counter()
+    query_embedding = get_embedder().embed_query(query)
+    logger.debug(
+        "chat_stage_timing",
+        stage="embed",
+        elapsed_ms=round((time.perf_counter() - embedding_started) * 1000, 1),
+    )
+
+    retrieval_started = time.perf_counter()
+    if settings.vector_db == "pinecone":
+        response = store._index.query(
+            vector=query_embedding,
+            top_k=k,
+            include_metadata=True,
+            namespace=store._namespace,
+            filter=acl_filter,
+            _request_timeout=settings.retrieval_timeout_seconds,
+        )
+        results = []
+        for match in response.matches:
+            metadata = dict(match.metadata or {})
+            page_content = metadata.pop(store._text_key, None)
+            if page_content is not None:
+                results.append(
+                    (Document(page_content=page_content, metadata=metadata), float(match.score or 0.0))
+                )
+    else:
+        results = store.similarity_search_by_vector_with_relevance_scores(
+            query_embedding,
+            k=k,
+            filter=acl_filter,
+        )
+    logger.debug(
+        "chat_stage_timing",
+        stage="retrieve",
+        elapsed_ms=round((time.perf_counter() - retrieval_started) * 1000, 1),
     )
 
     chunks = []
@@ -180,22 +227,10 @@ def retrieve(
 
     logger.info(
         "retrieval_results",
-        query=query[:80],
+        query_length=len(query),
         num_chunks=len(chunks),
         top_k=k,
-        chunks=[
-            {
-                "chunk_id": c.chunk_id,
-                "score": round(c.score, 4),
-                "text_preview": c.chunk_text[:120],
-                "metadata": {
-                    k2: v2
-                    for k2, v2 in c.metadata.items()
-                    if k2 not in ("text", "chunk_text")
-                },
-            }
-            for c in chunks[:k]
-        ],
+        top_score=round(chunks[0].score, 4) if chunks else None,
     )
 
     return chunks
@@ -209,37 +244,38 @@ def rerank(
     """
     Rerank retrieved chunks using a cross-encoder model.
 
-    Blueprint Â§7: bge-reranker-large cross-encoder.
+    Blueprint Â§7: cross-encoder/ms-marco-MiniLM-L-6-v2.
     Falls back to score-sorted ordering if the model is unavailable.
     """
     n = top_n or settings.rerank_top_n
     if not chunks:
         return []
 
+    rerank_started = time.perf_counter()
+    logger.info("reranking", model=settings.reranker_model, candidates=len(chunks))
     try:
-        logger.info("reranking", model=settings.reranker_model, candidates=len(chunks))
         cross_encoder = _get_cross_encoder()
         pairs = [(query, c.chunk_text) for c in chunks]
         scores = cross_encoder.predict(pairs).tolist()
-
-        ranked = sorted(
-            zip(chunks, scores),
-            key=lambda x: x[1],
-            reverse=True,
-        )
-        reranked = []
-        for chunk, score in ranked[:n]:
-            chunk.rerank_score = float(score)
-            reranked.append(chunk)
-        return reranked
-
     except Exception as exc:
-        logger.warning(
-            "reranker_unavailable",
-            error=str(exc),
-            fallback="score_sort",
-        )
-        return sorted(chunks, key=lambda c: c.score, reverse=True)[:n]
+        logger.error("reranking_failed", error_type=type(exc).__name__)
+        raise RuntimeError("The reranking model is unavailable.") from exc
+
+    ranked = sorted(
+        zip(chunks, scores),
+        key=lambda x: x[1],
+        reverse=True,
+    )
+    reranked = []
+    for chunk, score in ranked[:n]:
+        chunk.rerank_score = float(score)
+        reranked.append(chunk)
+    logger.debug(
+        "chat_stage_timing",
+        stage="rerank",
+        elapsed_ms=round((time.perf_counter() - rerank_started) * 1000, 1),
+    )
+    return reranked
 
 
 def retrieve_and_rerank(

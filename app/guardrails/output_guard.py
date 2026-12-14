@@ -108,21 +108,17 @@ async def llm_hallucination_check(
     if not settings.enable_hallucination_check:
         return False
 
-    context = "\n\n".join(c.chunk_text for c in chunks[:4])
+    context = "\n\n".join(chunk.chunk_text for chunk in chunks[:4])
     chain = _HALLUCINATION_JUDGE_PROMPT | get_llm() | StrOutputParser()
 
-    try:
-        verdict = await chain.ainvoke({"context": context, "answer": answer})
-        is_hallucinated = "UNSUPPORTED" in verdict.upper()
-        logger.info(
-            "hallucination_check",
-            verdict=verdict.strip(),
-            is_hallucinated=is_hallucinated,
-        )
-        return is_hallucinated
-    except Exception as exc:
-        logger.warning("hallucination_check_failed", error=str(exc))
-        return False  # fail open (prefer availability over over-refusal)
+    verdict = await chain.ainvoke({"context": context, "answer": answer})
+    is_hallucinated = "UNSUPPORTED" in verdict.upper()
+    logger.info(
+        "hallucination_check",
+        verdict=verdict.strip(),
+        is_hallucinated=is_hallucinated,
+    )
+    return is_hallucinated
 
 
 # ---------------------------------------------------------------------------

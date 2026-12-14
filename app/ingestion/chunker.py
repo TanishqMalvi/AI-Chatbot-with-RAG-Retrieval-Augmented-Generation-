@@ -96,6 +96,8 @@ def chunk_text(
         combined = " ".join(buffer)
         chunk_meta = {
             "doc_id": doc_id,
+            "filename": meta.get("filename", ""),
+            "source": meta.get("source", ""),
             "section": buffer[0][:80],  # first ~80 chars as section label
             "author": meta.get("author", "unknown"),
             "created_at": meta.get("created_at", datetime.now(UTC).isoformat()),
@@ -133,6 +135,8 @@ def chunk_text(
                 sub_text = " ".join(words[start:end])
                 chunk_meta = {
                     "doc_id": doc_id,
+                    "filename": meta.get("filename", ""),
+                    "source": meta.get("source", ""),
                     "section": section[:80],
                     "author": meta.get("author", "unknown"),
                     "created_at": meta.get(

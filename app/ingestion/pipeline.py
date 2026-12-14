@@ -38,12 +38,12 @@ def ingest_file(
     Returns the number of chunks upserted.
     """
     doc_id = _doc_id_from_path(file_path)
-    logger.info("ingesting_file", path=str(file_path), doc_id=doc_id)
+    logger.info("ingesting_file", doc_id=doc_id)
 
     # Step 1: Load
     text = load_document(file_path)
     if not text.strip():
-        logger.warning("empty_document", path=str(file_path))
+        logger.warning("empty_document", doc_id=doc_id)
         return 0
 
     # Default metadata
@@ -104,7 +104,7 @@ def ingest_directory(
             n = ingest_file(file_path, metadata=metadata_override)
             results[file_path.name] = n
         except Exception as exc:
-            logger.error("ingest_file_failed", path=str(file_path), error=str(exc))
+            logger.error("ingest_file_failed", error_type=type(exc).__name__)
             results[file_path.name] = -1
 
     return results

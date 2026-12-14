@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-import structlog
 import uuid
 from datetime import UTC, datetime
 
+import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.auth.jwt_handler import (
-    SignupRequest,
     LoginRequest,
+    SignupRequest,
     TokenResponse,
     create_access_token,
     get_user_by_email,
@@ -21,6 +21,7 @@ from app.auth.jwt_handler import (
 from app.config import get_settings
 from app.database import get_db
 from app.models.user import User
+from app.security.rate_limit import limit_login, limit_signup
 
 logger = structlog.get_logger(__name__)
 settings = get_settings()
@@ -28,13 +29,17 @@ settings = get_settings()
 router = APIRouter(prefix="/api/v1", tags=["Auth"])
 
 
-@router.post("/signup", status_code=status.HTTP_201_CREATED)
-async def signup(body: SignupRequest, db: Session = Depends(get_db)) -> dict[str, str]:
+@router.post(
+    "/signup",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(limit_signup)],
+)
+def signup(body: SignupRequest, db: Session = Depends(get_db)) -> dict[str, str]:
     """
     Register a new user.
 
     Creates a user with the given email and password (hashed).
-    Default role is "user". Returns success message (no token — user must log in).
+    New users receive only the all-employees role and must log in separately.
     """
     email = body.email.lower().strip()
 
@@ -49,7 +54,7 @@ async def signup(body: SignupRequest, db: Session = Depends(get_db)) -> dict[str
     # Create user
     user_id = str(uuid.uuid4())
     hashed = hash_password(body.password)
-    roles = ["user"]  # default role
+    roles = ["all-employees"]
 
     user = User(
         id=user_id,
@@ -61,12 +66,16 @@ async def signup(body: SignupRequest, db: Session = Depends(get_db)) -> dict[str
     db.add(user)
     db.commit()
 
-    logger.info("user_created", user_id=user_id, email=email)
+    logger.info("user_created", user_id=user_id)
     return {"detail": "Account created successfully. Please log in."}
 
 
-@router.post("/login", response_model=TokenResponse)
-async def login(body: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
+@router.post(
+    "/login",
+    response_model=TokenResponse,
+    dependencies=[Depends(limit_login)],
+)
+def login(body: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
     """
     Authenticate user and issue JWT.
 
@@ -77,32 +86,14 @@ async def login(body: LoginRequest, db: Session = Depends(get_db)) -> TokenRespo
     user = get_user_by_email(db, email)
 
     if not user or not verify_password(body.password, user.hashed_password):
-        logger.warning("login_failed", email=email)
+        logger.warning("login_failed")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
         )
 
     token = create_access_token(subject=user.id, roles=user.get_roles())
-    logger.info("login_success", user_id=user.id, email=user.email)
+    logger.info("login_success", user_id=user.id)
     return TokenResponse(access_token=token)
 
 
-# Keep the old /token endpoint for backward compatibility but mark as deprecated
-from pydantic import BaseModel
-
-
-class TokenRequest(BaseModel):
-    user_id: str
-    roles: list[str] = ["all-employees"]
-
-
-@router.post("/token", response_model=TokenResponse, deprecated=True)
-async def issue_token(body: TokenRequest) -> TokenResponse:
-    """
-    Issue a JWT for the given user_id and roles.
-
-    **Deprecated:** For development / testing only. Use /api/v1/login with email/password.
-    """
-    token = create_access_token(subject=body.user_id, roles=body.roles)
-    return TokenResponse(access_token=token)

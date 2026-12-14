@@ -170,7 +170,11 @@ class RAGEvaluator:
             response.raise_for_status()
             data = response.json()
             answer = data.get("answer", "")
-            doc_ids = [s.get("doc_id", "") for s in data.get("sources", [])]
+            # Golden set references source *filenames*; prefer filename over hash doc_id.
+            doc_ids = [
+                s.get("filename") or s.get("doc_id", "")
+                for s in data.get("sources", [])
+            ]
             latency = (time.perf_counter() - t0) * 1000
             return answer, doc_ids, latency
         except Exception as exc:

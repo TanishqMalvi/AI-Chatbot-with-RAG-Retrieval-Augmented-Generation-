@@ -69,14 +69,19 @@ def _build_pinecone() -> Any:
     pc = Pinecone(api_key=settings.pinecone_api_key)
     index_name = settings.pinecone_index_name
 
-    existing = [idx.name for idx in pc.list_indexes()]
+    existing = [
+        idx.name
+        for idx in pc.index_api.list_indexes(_request_timeout=settings.llm_timeout_seconds).indexes
+    ]
     if index_name not in existing:
         logger.info("creating_pinecone_index", index=index_name)
+        embedding_dimension = len(get_embedder().embed_query("Pinecone dimension check"))
         pc.create_index(
             name=index_name,
-            dimension=3072,  # text-embedding-3-large
+            dimension=embedding_dimension,
             metric="cosine",
             spec=ServerlessSpec(cloud="aws", region=settings.pinecone_environment),
+            timeout=30,
         )
 
     logger.info("initializing_pinecone", index=index_name)

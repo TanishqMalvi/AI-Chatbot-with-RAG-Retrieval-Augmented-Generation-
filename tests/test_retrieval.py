@@ -43,8 +43,7 @@ class TestACLFilter:
 # ---------------------------------------------------------------------------
 
 
-def test_rerank_fallback_sorts_by_score():
-    """When cross-encoder is unavailable, rerank should fall back to score sorting."""
+def test_rerank_reports_missing_cross_encoder():
     chunks = [
         RetrievedChunk("c1", "text1", 0.5, {}),
         RetrievedChunk("c2", "text2", 0.9, {}),
@@ -56,9 +55,8 @@ def test_rerank_fallback_sorts_by_score():
     sys.modules["sentence_transformers"] = None  # type: ignore
 
     try:
-        result = rerank("test query", chunks, top_n=2)
-        assert result[0].chunk_id == "c2"  # Highest score first
-        assert len(result) == 2
+        with pytest.raises(RuntimeError, match="reranking model is unavailable"):
+            rerank("test query", chunks, top_n=2)
     finally:
         if original is None:
             del sys.modules["sentence_transformers"]
@@ -69,6 +67,33 @@ def test_rerank_fallback_sorts_by_score():
 def test_rerank_empty_chunks():
     result = rerank("test query", [], top_n=5)
     assert result == []
+
+
+def test_retrieval_applies_role_specific_acl_filters(monkeypatch):
+    from app.retrieval import retriever
+
+    filters = []
+
+    class FakeEmbedder:
+        def embed_query(self, _query):
+            return [0.1, 0.2]
+
+    class FakeStore:
+        def similarity_search_by_vector_with_relevance_scores(self, _embedding, **kwargs):
+            filters.append(kwargs["filter"])
+            return []
+
+    monkeypatch.setattr(retriever, "get_embedder", FakeEmbedder)
+    monkeypatch.setattr(retriever, "get_vector_store", FakeStore)
+    monkeypatch.setattr(retriever, "normalize_query", lambda query: (query, []))
+
+    retriever.retrieve("query", ["department-a"])
+    retriever.retrieve("query", ["department-b"])
+
+    assert "department-a" in str(filters[0])
+    assert "department-b" not in str(filters[0])
+    assert "department-b" in str(filters[1])
+    assert "department-a" not in str(filters[1])
 
 
 # ---------------------------------------------------------------------------

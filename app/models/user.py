@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import List
 
 from sqlalchemy import DateTime, String
 from sqlalchemy.orm import Mapped, mapped_column
@@ -22,8 +21,8 @@ class User(Base):
         DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False
     )
 
-    def get_roles(self) -> List[str]:
+    def get_roles(self) -> list[str]:
         return [r.strip() for r in self.roles.split(",") if r.strip()]
 
-    def set_roles(self, roles: List[str]) -> None:
+    def set_roles(self, roles: list[str]) -> None:
         self.roles = ",".join(roles)

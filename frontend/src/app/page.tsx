@@ -12,7 +12,7 @@ export default function Home() {
     } else {
       router.replace("/login");
     }
-  }, []);
+  }, [router]);
 
   return null; // blank while redirecting
 }

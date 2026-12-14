@@ -1,10 +1,23 @@
-import React, { HTMLAttributes } from 'react';
-import { motion } from 'framer-motion';
+import React, { HTMLAttributes } from "react";
+import { motion } from "framer-motion";
 
-type GlassCardProps = Omit<HTMLAttributes<HTMLDivElement>, 'onAnimationStart' | 'onAnimationEnd' | 'onAnimationIteration' | 'onAnimationCancel' | 'onDragStart' | 'onDragEnd' | 'onDrag' | 'onDragEnter' | 'onDragLeave' | 'onDragOver' | 'onDrop'> & { children: React.ReactNode };
+type GlassCardProps = Omit<
+  HTMLAttributes<HTMLDivElement>,
+  | "onAnimationStart"
+  | "onAnimationEnd"
+  | "onAnimationIteration"
+  | "onAnimationCancel"
+  | "onDragStart"
+  | "onDragEnd"
+  | "onDrag"
+  | "onDragEnter"
+  | "onDragLeave"
+  | "onDragOver"
+  | "onDrop"
+> & { children: React.ReactNode };
 
 export const GlassCard: React.FC<GlassCardProps> = (props) => {
-  const { className = '', children, ...rest } = props;
+  const { className = "", children, ...rest } = props;
   return (
     <motion.div
       className={`glass-panel ${className}`}

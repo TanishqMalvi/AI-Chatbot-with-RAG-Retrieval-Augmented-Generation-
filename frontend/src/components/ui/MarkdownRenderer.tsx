@@ -1,34 +1,39 @@
-import React, { useMemo } from 'react';
-import ReactMarkdown from 'react-markdown';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
-import { atomDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
-import remarkGfm from 'remark-gfm';
+import React, { useMemo } from "react";
+import ReactMarkdown from "react-markdown";
+import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
+import { atomDark } from "react-syntax-highlighter/dist/esm/styles/prism";
+import remarkGfm from "remark-gfm";
 
 interface MarkdownRendererProps {
   content: string;
 }
 
-export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) => {
-  const memoizedContent = useMemo(() => content, [content]);
+export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
+  content,
+}) => {
+  const memoizedContent = useMemo(
+    () => content.replace(/\[Source:[^\]]+\]/gi, "").trim(),
+    [content],
+  );
 
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
       components={{
         code({ inline, className, children, ...props }: any) {
-          const match = /language-(\w+)/.exec(className || '');
-          const language = match ? match[1] : 'text';
+          const match = /language-(\w+)/.exec(className || "");
+          const language = match ? match[1] : "text";
 
           if (inline) {
             return (
               <code
                 style={{
-                  background: 'rgba(0,212,255,0.1)',
-                  color: '#00D4FF',
-                  padding: '2px 6px',
-                  borderRadius: '4px',
-                  fontFamily: 'var(--font-code)',
-                  fontSize: '0.9em',
+                  background: "rgba(0,212,255,0.1)",
+                  color: "#00D4FF",
+                  padding: "2px 6px",
+                  borderRadius: "4px",
+                  fontFamily: "var(--font-code)",
+                  fontSize: "0.9em",
                 }}
                 {...props}
               >
@@ -42,16 +47,16 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
               language={language}
               style={atomDark as any}
               customStyle={{
-                background: 'rgba(8,12,20,0.8)',
-                borderRadius: '8px',
-                padding: '12px',
-                margin: '8px 0',
-                fontSize: '13px',
-                border: '1px solid rgba(0,212,255,0.2)',
+                background: "rgba(8,12,20,0.8)",
+                borderRadius: "8px",
+                padding: "12px",
+                margin: "8px 0",
+                fontSize: "13px",
+                border: "1px solid rgba(0,212,255,0.2)",
               }}
               {...props}
             >
-              {String(children).replace(/\n$/, '')}
+              {String(children).replace(/\n$/, "")}
             </SyntaxHighlighter>
           );
         },
@@ -59,17 +64,17 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
           return (
             <div
               style={{
-                overflowX: 'auto',
-                margin: '12px 0',
-                borderRadius: '8px',
-                border: '1px solid rgba(0,212,255,0.2)',
+                overflowX: "auto",
+                margin: "12px 0",
+                borderRadius: "8px",
+                border: "1px solid rgba(0,212,255,0.2)",
               }}
             >
               <table
                 style={{
-                  borderCollapse: 'collapse',
-                  width: '100%',
-                  fontSize: '13px',
+                  borderCollapse: "collapse",
+                  width: "100%",
+                  fontSize: "13px",
                 }}
               >
                 {children}
@@ -81,8 +86,8 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
           return (
             <thead
               style={{
-                background: 'rgba(0,212,255,0.1)',
-                borderBottom: '2px solid rgba(0,212,255,0.3)',
+                background: "rgba(0,212,255,0.1)",
+                borderBottom: "2px solid rgba(0,212,255,0.3)",
               }}
             >
               {children}
@@ -93,10 +98,10 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
           return (
             <th
               style={{
-                padding: '10px 12px',
-                textAlign: 'left',
+                padding: "10px 12px",
+                textAlign: "left",
                 fontWeight: 600,
-                color: '#00D4FF',
+                color: "#CBD5E1",
               }}
             >
               {children}
@@ -107,9 +112,9 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
           return (
             <td
               style={{
-                padding: '10px 12px',
-                borderBottom: '1px solid rgba(255,255,255,0.08)',
-                color: '#CBD5E1',
+                padding: "10px 12px",
+                borderBottom: "1px solid rgba(255,255,255,0.08)",
+                color: "#CBD5E1",
               }}
             >
               {children}
@@ -120,11 +125,11 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
           return (
             <h1
               style={{
-                fontSize: '1.75em',
+                fontSize: "1.75em",
                 fontWeight: 700,
-                marginTop: '16px',
-                marginBottom: '8px',
-                color: '#F8FAFC',
+                marginTop: "16px",
+                marginBottom: "8px",
+                color: "#F8FAFC",
               }}
             >
               {children}
@@ -135,11 +140,11 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
           return (
             <h2
               style={{
-                fontSize: '1.5em',
+                fontSize: "1.5em",
                 fontWeight: 700,
-                marginTop: '14px',
-                marginBottom: '8px',
-                color: '#F8FAFC',
+                marginTop: "14px",
+                marginBottom: "8px",
+                color: "#F8FAFC",
               }}
             >
               {children}
@@ -150,11 +155,11 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
           return (
             <h3
               style={{
-                fontSize: '1.25em',
+                fontSize: "1.25em",
                 fontWeight: 700,
-                marginTop: '12px',
-                marginBottom: '6px',
-                color: '#F8FAFC',
+                marginTop: "12px",
+                marginBottom: "6px",
+                color: "#F8FAFC",
               }}
             >
               {children}
@@ -165,11 +170,11 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
           return (
             <h4
               style={{
-                fontSize: '1.1em',
+                fontSize: "1.1em",
                 fontWeight: 600,
-                marginTop: '10px',
-                marginBottom: '6px',
-                color: '#F8FAFC',
+                marginTop: "10px",
+                marginBottom: "6px",
+                color: "#F8FAFC",
               }}
             >
               {children}
@@ -180,11 +185,11 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
           return (
             <h5
               style={{
-                fontSize: '1em',
+                fontSize: "1em",
                 fontWeight: 600,
-                marginTop: '8px',
-                marginBottom: '4px',
-                color: '#F8FAFC',
+                marginTop: "8px",
+                marginBottom: "4px",
+                color: "#F8FAFC",
               }}
             >
               {children}
@@ -195,11 +200,11 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
           return (
             <h6
               style={{
-                fontSize: '0.95em',
+                fontSize: "0.95em",
                 fontWeight: 600,
-                marginTop: '8px',
-                marginBottom: '4px',
-                color: '#CBD5E1',
+                marginTop: "8px",
+                marginBottom: "4px",
+                color: "#CBD5E1",
               }}
             >
               {children}
@@ -210,9 +215,9 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
           return (
             <p
               style={{
-                marginBottom: '8px',
+                marginBottom: "8px",
                 lineHeight: 1.7,
-                color: '#CBD5E1',
+                color: "#CBD5E1",
               }}
             >
               {children}
@@ -223,9 +228,9 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
           return (
             <ul
               style={{
-                marginLeft: '20px',
-                marginBottom: '8px',
-                listStyle: 'disc',
+                marginLeft: "20px",
+                marginBottom: "8px",
+                listStyle: "disc",
               }}
             >
               {children}
@@ -236,9 +241,9 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
           return (
             <ol
               style={{
-                marginLeft: '20px',
-                marginBottom: '8px',
-                listStyle: 'decimal',
+                marginLeft: "20px",
+                marginBottom: "8px",
+                listStyle: "decimal",
               }}
             >
               {children}
@@ -249,8 +254,8 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
           return (
             <li
               style={{
-                marginBottom: '4px',
-                color: '#CBD5E1',
+                marginBottom: "4px",
+                color: "#CBD5E1",
               }}
             >
               {children}
@@ -261,12 +266,12 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
           return (
             <blockquote
               style={{
-                borderLeft: '4px solid rgba(0,212,255,0.3)',
-                paddingLeft: '12px',
+                borderLeft: "4px solid rgba(0,212,255,0.3)",
+                paddingLeft: "12px",
                 marginLeft: 0,
-                marginBottom: '8px',
-                color: '#94A3B8',
-                fontStyle: 'italic',
+                marginBottom: "8px",
+                color: "#94A3B8",
+                fontStyle: "italic",
               }}
             >
               {children}
@@ -275,14 +280,14 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
         },
         strong({ children }: any) {
           return (
-            <strong style={{ color: '#00D4FF', fontWeight: 600 }}>
+            <strong style={{ color: "#F8FAFC", fontWeight: 600 }}>
               {children}
             </strong>
           );
         },
         em({ children }: any) {
           return (
-            <em style={{ color: '#CBD5E1', fontStyle: 'italic' }}>
+            <em style={{ color: "#CBD5E1", fontStyle: "italic" }}>
               {children}
             </em>
           );
@@ -294,16 +299,16 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
               target="_blank"
               rel="noopener noreferrer"
               style={{
-                color: '#00D4FF',
-                textDecoration: 'none',
-                borderBottom: '1px solid rgba(0,212,255,0.3)',
-                transition: 'all 0.2s',
+                color: "#00D4FF",
+                textDecoration: "none",
+                borderBottom: "1px solid rgba(0,212,255,0.3)",
+                transition: "all 0.2s",
               }}
               onMouseEnter={(e) => {
-                e.currentTarget.style.borderBottomColor = 'rgba(0,212,255,0.8)';
+                e.currentTarget.style.borderBottomColor = "rgba(0,212,255,0.8)";
               }}
               onMouseLeave={(e) => {
-                e.currentTarget.style.borderBottomColor = 'rgba(0,212,255,0.3)';
+                e.currentTarget.style.borderBottomColor = "rgba(0,212,255,0.3)";
               }}
             >
               {children}
@@ -314,10 +319,10 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
           return (
             <hr
               style={{
-                border: 'none',
-                height: '1px',
-                background: 'rgba(255,255,255,0.1)',
-                margin: '12px 0',
+                border: "none",
+                height: "1px",
+                background: "rgba(255,255,255,0.1)",
+                margin: "12px 0",
               }}
             />
           );

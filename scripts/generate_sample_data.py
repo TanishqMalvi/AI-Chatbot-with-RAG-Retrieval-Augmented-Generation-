@@ -945,7 +945,7 @@ medical QA dataset.
 
 ## Methods
 - **Retriever:** OpenAI text-embedding-3-large, top-k=20.
-- **Reranker:** BAAI/bge-reranker-large, top-n=6.
+- **Reranker:** cross-encoder/ms-marco-MiniLM-L-6-v2, top-n=6.
 - **Generator:** GPT-4o-mini with system prompt enforcing citation use.
 - **Dataset:** 2,500 clinical questions spanning internal medicine, pediatrics, and emergency medicine.
 

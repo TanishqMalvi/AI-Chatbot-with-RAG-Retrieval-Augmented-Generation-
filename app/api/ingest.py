@@ -9,6 +9,7 @@ Supports:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import tempfile
@@ -22,7 +23,7 @@ from pydantic import BaseModel
 from app.audit.logger import audit_log
 from app.auth.jwt_handler import UserContext, get_current_user
 from app.config import get_settings
-from app.ingestion.pipeline import ingest_directory, ingest_file
+from app.ingestion.pipeline import ingest_file
 
 logger = structlog.get_logger(__name__)
 settings = get_settings()
@@ -57,11 +58,6 @@ class IngestResponse(BaseModel):
     doc_id: str
 
 
-class BatchIngestResponse(BaseModel):
-    results: dict[str, int]
-    total_chunks: int
-
-
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
@@ -89,7 +85,37 @@ async def ingest_single_file(
             detail=f"Unsupported file type '{suffix}'. Supported: {SUPPORTED_EXTENSIONS}",
         )
 
-    content = await file.read()
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            request_size = int(content_length)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid Content-Length header.",
+            ) from exc
+        if request_size > settings.max_upload_bytes + 65536:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"File exceeds the {settings.max_upload_bytes}-byte upload limit.",
+            )
+    if file.size is not None and file.size > settings.max_upload_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File exceeds the {settings.max_upload_bytes}-byte upload limit.",
+        )
+
+    content = await file.read(settings.max_upload_bytes + 1)
+    if len(content) > settings.max_upload_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File exceeds the {settings.max_upload_bytes}-byte upload limit.",
+        )
+    if suffix == ".pdf" and not content.startswith(b"%PDF-"):
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Uploaded file does not have a valid PDF signature.",
+        )
     request_id = getattr(request.state, "request_id", "unknown")
 
     doc_id = hashlib.sha256(content).hexdigest()[:16]
@@ -106,48 +132,18 @@ async def ingest_single_file(
         tmp_path = Path(tmp.name)
 
     try:
-        n_chunks = ingest_file(tmp_path, metadata=metadata)
+        n_chunks = await asyncio.to_thread(ingest_file, tmp_path, metadata=metadata)
     finally:
         tmp_path.unlink(missing_ok=True)
 
     audit_log(
         "doc_ingested",
         user_id=user.user_id,
-        details={"filename": file.filename, "chunks": n_chunks, "doc_id": doc_id},
+        details={"chunks": n_chunks, "doc_id": doc_id},
         request_id=request_id,
     )
 
     return IngestResponse(filename=file.filename or "upload", chunks_ingested=n_chunks, doc_id=doc_id)
-
-
-@router.post("/ingest/directory", response_model=BatchIngestResponse)
-async def ingest_data_directory(
-    request: Request,
-    directory: str = "./data",
-    user: UserContext = Depends(require_admin),
-) -> BatchIngestResponse:
-    """
-    Batch-ingest all supported documents from a server-side directory.
-    Used for initial data loading and scheduled re-ingestion.
-    """
-    dir_path = Path(directory)
-    if not dir_path.is_dir():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Directory not found: {directory}",
-        )
-
-    results = ingest_directory(dir_path)
-    total = sum(v for v in results.values() if v > 0)
-
-    audit_log(
-        "batch_ingest",
-        user_id=user.user_id,
-        details={"directory": directory, "total_chunks": total, "files": len(results)},
-        request_id=getattr(request.state, "request_id", "unknown"),
-    )
-
-    return BatchIngestResponse(results=results, total_chunks=total)
 
 
 @router.post("/ingest/webhook", status_code=status.HTTP_202_ACCEPTED)
@@ -160,11 +156,46 @@ async def webhook_ingest(
 
     Validates HMAC-SHA256 signature using INGEST_WEBHOOK_SECRET.
     """
-    body = await request.body()
+    secret = settings.ingest_webhook_secret.strip()
+    if (
+        len(secret) < 32
+        or len(set(secret)) < 16
+        or any(marker in secret.lower() for marker in ("change-me", "your_", "example", "replace"))
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Webhook ingestion is not configured.",
+        )
+
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > settings.max_webhook_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail="Webhook payload exceeds the size limit.",
+                )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid Content-Length header.",
+            ) from exc
+
+    body_parts = []
+    body_size = 0
+    async for part in request.stream():
+        body_size += len(part)
+        if body_size > settings.max_webhook_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Webhook payload exceeds the size limit.",
+            )
+        body_parts.append(part)
+    body = b"".join(body_parts)
 
     # Validate HMAC signature
     expected = hmac.new(
-        settings.ingest_webhook_secret.encode(),
+        secret.encode(),
         body,
         hashlib.sha256,
     ).hexdigest()

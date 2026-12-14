@@ -9,14 +9,12 @@ from __future__ import annotations
 
 import asyncio
 
-import structlog
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 
 from app.config import get_settings
 from app.generation.llm import get_llm
 
-logger = structlog.get_logger(__name__)
 settings = get_settings()
 
 # ---------------------------------------------------------------------------
@@ -39,11 +37,7 @@ _HYDE_PROMPT = ChatPromptTemplate.from_messages(
 async def generate_hyde_query(query: str) -> str:
     """Generate a hypothetical document passage for the given query."""
     chain = _HYDE_PROMPT | get_llm() | StrOutputParser()
-    try:
-        return await chain.ainvoke({"query": query})
-    except Exception as exc:
-        logger.warning("hyde_failed", error=str(exc))
-        return query  # fall back to original query
+    return await chain.ainvoke({"query": query})
 
 
 # ---------------------------------------------------------------------------
@@ -65,13 +59,9 @@ _MULTI_QUERY_PROMPT = ChatPromptTemplate.from_messages(
 async def generate_multi_queries(query: str, n: int = 3) -> list[str]:
     """Generate n alternative phrasings of the query."""
     chain = _MULTI_QUERY_PROMPT | get_llm() | StrOutputParser()
-    try:
-        result = await chain.ainvoke({"query": query, "n": n})
-        variants = [line.strip() for line in result.splitlines() if line.strip()]
-        return [query] + variants[:n]
-    except Exception as exc:
-        logger.warning("multi_query_failed", error=str(exc))
-        return [query]
+    result = await chain.ainvoke({"query": query, "n": n})
+    variants = [line.strip() for line in result.splitlines() if line.strip()]
+    return [query] + variants[:n]
 
 
 async def rewrite_query(query: str, strategy: str = "hyde") -> list[str]:

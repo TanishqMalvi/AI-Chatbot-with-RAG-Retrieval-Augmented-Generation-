@@ -51,7 +51,7 @@ def load_pdf(file_path: Path) -> str:
                     pages.append(text)
         return _clean_text("\n\n".join(pages))
     except Exception as exc:
-        logger.warning("pdf_load_fallback", path=str(file_path), error=str(exc))
+        logger.warning("pdf_load_fallback", error_type=type(exc).__name__)
         # Fallback: raw bytes decode attempt
         return _clean_text(file_path.read_bytes().decode("utf-8", errors="replace"))
 

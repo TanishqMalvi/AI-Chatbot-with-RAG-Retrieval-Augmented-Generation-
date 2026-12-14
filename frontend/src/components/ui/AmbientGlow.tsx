@@ -1,4 +1,4 @@
-import React from 'react';
+import React from "react";
 
 type AmbientGlowProps = {
   color?: string;
@@ -8,23 +8,23 @@ type AmbientGlowProps = {
 };
 
 export const AmbientGlow = ({
-  color = '#00D4FF', // default teal
+  color = "#00D4FF", // default teal
   pulseSpeed = 1,
   active = false,
-  className = ''
+  className = "",
 }: AmbientGlowProps) => {
   // The glow is created via CSS with the 'ambient-glow' base class
   // and configured with style-based data attributes
   const style = active
-    ? {
-      '--ambient-glow-color': color,
-      '--animation-duration': `${3 / pulseSpeed}s`,
-    } as React.CSSProperties
+    ? ({
+        "--ambient-glow-color": color,
+        "--animation-duration": `${3 / pulseSpeed}s`,
+      } as React.CSSProperties)
     : {};
 
   return (
     <div
-      className={`ambient-glow ${active ? 'active' : ''} ${className}`}
+      className={`ambient-glow ${active ? "active" : ""} ${className}`}
       style={style}
     />
   );

@@ -1,10 +1,8 @@
-# HealthTech RAG Assistant - docker-compose (production)
-# Use GROQ_API_KEY env var for LLM generation with Groq
-# To run locally for production-like testing:
-#   LLM_PROVIDER=groq GROQ_API_KEY=gs_... JWT_SECRET_KEY=abc123 docker-compose -f docker-compose.prod.yml up --build
-
-version: "3.9"
-
+# Production-like local stack (API + Redis).
+# Usage:
+#   cp .env.example .env   # set LLM_PROVIDER=groq, GROQ_API_KEY, JWT_SECRET_KEY (>=32 chars)
+#   docker compose -f docker-compose.prod.yml up --build
+# The API respects $PORT (defaults to 8000 here via the port mapping).
 services:
   api:
     build:
@@ -12,27 +10,34 @@ services:
       dockerfile: Dockerfile
     container_name: healthtech-rag-api
     ports:
-      - "8000:8000"
+      - "${PORT:-8000}:8000"
     env_file:
       - .env
     environment:
+      - APP_ENV=production
       - REDIS_URL=redis://redis:6379/0
       - CHROMA_PERSIST_DIR=/app/chroma_db
-      - GROQ_API_KEY=${GROQ_API_KEY}
+      - DATA_DIR=/app/data
+      - DATABASE_URL=sqlite:////app/db/healthtech_rag.db
+      - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-fastembed}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY}
+      - JWT_ACCESS_TOKEN_EXPIRE_MINUTES=${JWT_ACCESS_TOKEN_EXPIRE_MINUTES:-15}
+      - FRONTEND_ORIGINS=${FRONTEND_ORIGINS:-http://localhost:3000}
     volumes:
       - ./chroma_db:/app/chroma_db
       - ./data:/app/data:ro
+      - ./db:/app/db
       - ./logs:/app/logs
     depends_on:
       redis:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 30s
+      start_period: 60s
 
   redis:
     image: redis:7.2-alpine

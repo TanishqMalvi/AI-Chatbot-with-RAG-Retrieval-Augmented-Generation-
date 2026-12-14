@@ -12,10 +12,15 @@ services:
     environment:
       - REDIS_URL=redis://redis:6379/0
       - CHROMA_PERSIST_DIR=/app/chroma_db
+      - DATABASE_URL=sqlite:////app/db/healthtech_rag.db
       - GROQ_API_KEY=${GROQ_API_KEY}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY}
+      - JWT_ACCESS_TOKEN_EXPIRE_MINUTES=${JWT_ACCESS_TOKEN_EXPIRE_MINUTES:-15}
+      - FRONTEND_ORIGINS=${FRONTEND_ORIGINS:-http://localhost:3000}
     volumes:
       - ./chroma_db:/app/chroma_db
       - ./data:/app/data:ro
+      - ./db:/app/db
       - ./logs:/app/logs
     depends_on:
       redis:

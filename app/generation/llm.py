@@ -5,8 +5,6 @@ Providers: openai | anthropic | groq | gemini | openrouter
 
 from __future__ import annotations
 
-from functools import lru_cache
-
 import structlog
 from langchain_core.language_models.chat_models import BaseChatModel
 
@@ -14,10 +12,38 @@ from app.config import get_settings
 
 logger = structlog.get_logger(__name__)
 settings = get_settings()
+_llm_instance: BaseChatModel | None = None
+_llm_initialization_error: Exception | None = None
 
 
-@lru_cache(maxsize=1)
 def get_llm() -> BaseChatModel:
+    if _llm_instance is not None:
+        return _llm_instance
+    if _llm_initialization_error is not None:
+        raise RuntimeError("The configured LLM client failed to initialize.") from _llm_initialization_error
+    raise RuntimeError("The configured LLM client has not been initialized.")
+
+
+def initialize_llm() -> BaseChatModel:
+    """Create the configured provider client once during application startup."""
+    global _llm_instance, _llm_initialization_error
+    if _llm_instance is not None:
+        return _llm_instance
+    try:
+        _llm_instance = _build_configured_llm()
+        _llm_initialization_error = None
+        return _llm_instance
+    except Exception as exc:
+        _llm_initialization_error = exc
+        logger.error(
+            "llm_initialization_failed",
+            provider=settings.llm_provider,
+            error_type=type(exc).__name__,
+        )
+        raise
+
+
+def _build_configured_llm() -> BaseChatModel:
     if settings.llm_provider == "anthropic":
         return _build_anthropic()
     if settings.llm_provider == "groq":
@@ -35,7 +61,10 @@ def _build_openai() -> BaseChatModel:
     return ChatOpenAI(
         model=settings.openai_chat_model,
         openai_api_key=settings.openai_api_key,
-        temperature=0.1, max_tokens=1024, timeout=30, max_retries=2,
+        temperature=0.1,
+        max_tokens=settings.max_output_tokens,
+        timeout=settings.llm_timeout_seconds,
+        max_retries=1,
     )
 
 
@@ -45,7 +74,10 @@ def _build_groq() -> BaseChatModel:
     return ChatGroq(
         model=settings.groq_model,
         groq_api_key=settings.groq_api_key,
-        temperature=0.1, max_tokens=1024, timeout=30, max_retries=2,
+        temperature=0.1,
+        max_tokens=settings.max_output_tokens,
+        timeout=settings.llm_timeout_seconds,
+        max_retries=1,
     )
 
 
@@ -55,7 +87,10 @@ def _build_anthropic() -> BaseChatModel:
     return ChatAnthropic(
         model=settings.anthropic_model,
         anthropic_api_key=settings.anthropic_api_key,
-        temperature=0.1, max_tokens=1024, timeout=30, max_retries=2,
+        temperature=0.1,
+        max_tokens=settings.max_output_tokens,
+        timeout=settings.llm_timeout_seconds,
+        max_retries=1,
     )
 
 
@@ -65,7 +100,10 @@ def _build_gemini() -> BaseChatModel:
     return ChatGoogleGenerativeAI(
         model=settings.gemini_model,
         google_api_key=settings.gemini_api_key,
-        temperature=0.1, max_tokens=1024, timeout=30, max_retries=2,
+        temperature=0.1,
+        max_output_tokens=settings.max_output_tokens,
+        timeout=settings.llm_timeout_seconds,
+        max_retries=1,
     )
 
 
@@ -76,5 +114,8 @@ def _build_openrouter() -> BaseChatModel:
         model=settings.openrouter_model,
         openai_api_key=settings.openrouter_api_key,
         openai_api_base=settings.openrouter_base_url,
-        temperature=0.1, max_tokens=1024, timeout=30, max_retries=2,
+        temperature=0.1,
+        max_tokens=settings.max_output_tokens,
+        timeout=settings.llm_timeout_seconds,
+        max_retries=1,
     )
