@@ -62,3 +62,7 @@ node_modules/
 .next/
 frontend/.next/
 *.tsbuildinfo
+
+chroma_eval_tmp/
+eval_results*.json
+*.db
