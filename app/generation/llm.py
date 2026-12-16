@@ -77,7 +77,7 @@ def _build_groq() -> BaseChatModel:
         temperature=0.1,
         max_tokens=settings.max_output_tokens,
         timeout=settings.llm_timeout_seconds,
-        max_retries=1,
+        max_retries=0,
     )
 
 

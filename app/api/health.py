@@ -47,6 +47,7 @@ async def health_check(request: Request) -> JSONResponse:
         "reranker": {"status": "not_initialized"},
         "vector_db": {"status": "not_checked"},
         "redis": {"status": "not_checked"},
+        "presidio": {"status": "not_initialized"},
     }
     components.update(getattr(request.app.state, "component_status", {}))
     for name, check in (("vector_db", _check_vector_db), ("redis", _check_redis)):
@@ -82,13 +83,12 @@ async def readiness_check(request: Request) -> JSONResponse:
     Unlike /health this does NOT ping Redis/vector DB (avoids slow checks).
     """
     status_map = getattr(request.app.state, "component_status", {})
-    warmed = bool(status_map) and not getattr(request.app.state, "starting", False)
-    # During lifespan startup, component_status entries are "starting"/"not_initialized".
-    still_starting = any(
-        v.get("status") in ("starting", "not_initialized", "not_checked")
-        for v in status_map.values()
-    ) if status_map else True
-    ready = warmed and not still_starting
+    startup_components = ("llm", "embedding", "reranker", "vector_db", "presidio")
+    warmup_finished = all(
+        status_map.get(name, {}).get("status") in {"healthy", "degraded"}
+        for name in startup_components
+    )
+    ready = bool(status_map) and not getattr(request.app.state, "starting", False) and warmup_finished
     return JSONResponse(
         status_code=200 if ready else 503,
         content={

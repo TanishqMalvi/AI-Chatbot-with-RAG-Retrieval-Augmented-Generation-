@@ -11,7 +11,7 @@ const LABELS: Record<string, string> = {
 };
 
 /** Real service status from /health (never claims Ollama when Groq/hosted is in use). */
-export const SystemStatus = ({ compact = false }: { compact?: boolean }) => {
+export const SystemStatus = () => {
   const [data, setData] = useState<HealthData | null>(null);
   const [reachable, setReachable] = useState<boolean | null>(null);
 
@@ -46,19 +46,24 @@ export const SystemStatus = ({ compact = false }: { compact?: boolean }) => {
       </div>
     );
   }
-  const entries = Object.entries(data.components || {}).filter(([k]) => LABELS[k]);
-  const visible = compact ? entries.slice(0, 3) : entries;
+  const entries = Object.entries(data.components || {}).filter(([key]) => LABELS[key]);
+  const allHealthy =
+    data.status === "healthy" &&
+    entries.length > 0 &&
+    entries.every(([, component]) => component.status === "healthy");
+  const details = entries
+    .map(([key, component]) => `${LABELS[key]}: ${component.status}`)
+    .join(" · ");
+  const label = allHealthy ? "All systems healthy" : "System health needs attention";
+
   return (
-    <>
-      {visible.map(([key, comp]) => {
-        const ok = comp.status === "healthy";
-        return (
-          <div className="stat-chip" key={key} aria-label={`${LABELS[key]} ${comp.status}`}>
-            <div className="stat-dot" style={{ background: ok ? "#00E5A0" : "#FFB020" }} />
-            <span>{LABELS[key]}: {comp.status}</span>
-          </div>
-        );
-      })}
-    </>
+    <div
+      className="stat-chip"
+      aria-label={label}
+      title={details || data.status}
+    >
+      <div className="stat-dot" style={{ background: allHealthy ? "#00E5A0" : "#FFB020" }} />
+      <span>{label}</span>
+    </div>
   );
 };

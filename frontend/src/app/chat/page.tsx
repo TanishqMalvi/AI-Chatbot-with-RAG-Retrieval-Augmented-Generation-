@@ -1,7 +1,7 @@
 "use client";
 import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Bot, LoaderCircle, LogOut, Send, Square, UserRound } from "lucide-react";
+import { Bot, LoaderCircle, Send, Square } from "lucide-react";
 import { authApi, chatApi, classifyError, healthApi } from "../../lib/api";
 import { Sidebar } from "../../components/ui/Sidebar";
 import { GlassCard } from "../../components/ui/GlassCard";
@@ -34,10 +34,6 @@ export default function ChatPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const [userEmail, setUserEmail] = useState<string | null>(null);
-  useEffect(() => {
-    setUserEmail(authApi.getEmail());
-  }, []);
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -124,7 +120,7 @@ export default function ChatPage() {
     };
     setMessages((p) => [...p, assistantMsg]);
 
-    const history = [...messages, userMsg].slice(-12).map((m) => ({
+    const history = [...messages, userMsg].slice(-4).map((m) => ({
       role: m.role,
       content: m.content,
     }));
@@ -172,9 +168,7 @@ export default function ChatPage() {
       },
       onError: (errorMessage) => {
         setWaking(false);
-        backendConnectedRef.current = false;
-        setServerReady(false);
-        const { kind, message } = classifyError(new Error(errorMessage));
+        const { kind, message } = classifyError(errorMessage);
         if (kind === "auth") {
           authApi.logout();
           appendError("Your session has expired. Redirecting to sign in…");
@@ -213,6 +207,15 @@ export default function ChatPage() {
     authApi.logout();
     window.location.href = "/login";
   };
+  const handleNewChat = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setMessages([]);
+    setInput("");
+    setIsLoading(false);
+    setWaking(false);
+    if (textareaRef.current) textareaRef.current.style.height = "auto";
+  };
   const isBackendWaking = waking || serverReady === false;
 
   return (
@@ -247,6 +250,11 @@ export default function ChatPage() {
           font-family: var(--font-body); line-height: 1.6;
           max-height: 130px; padding: 2px 0;
         }
+        .chat-composer:focus-within {
+          border-color: rgba(0,212,255,0.55) !important;
+          box-shadow: 0 0 0 3px rgba(0,212,255,0.14), 0 4px 24px rgba(0,0,0,0.3) !important;
+        }
+        .chat-textarea:focus { outline: none; box-shadow: none; }
         .chat-textarea::placeholder { color: #475569; }
         .send-btn {
           width: 40px; height: 40px; border-radius: 10px; border: none;
@@ -314,7 +322,7 @@ export default function ChatPage() {
       </div>
 
       {/* Sidebar */}
-      <Sidebar onLogout={handleLogout} />
+      <Sidebar onLogout={handleLogout} onNewChat={handleNewChat} />
 
       {/* Main */}
       <GlassCard
@@ -404,40 +412,6 @@ export default function ChatPage() {
               <span className="status-dot" style={isBackendWaking ? { background: "#FFB020" } : undefined} />
               {isBackendWaking ? "Waking…" : serverReady === null ? "Checking…" : "Connected"}
             </div>
-            <div
-              style={{
-                padding: "5px 12px",
-                borderRadius: 8,
-                background: "rgba(255,255,255,0.05)",
-                border: "1px solid rgba(255,255,255,0.08)",
-                fontSize: 12,
-                color: "#94A3B8",
-              }}
-            >
-              <UserRound size={14} aria-hidden="true" /> {userEmail || "user"}
-            </div>
-            <button
-              onClick={handleLogout}
-              style={{
-                padding: "5px 12px",
-                borderRadius: 8,
-                cursor: "pointer",
-                background: "rgba(255,77,106,0.08)",
-                border: "1px solid rgba(255,77,106,0.2)",
-                fontSize: 12,
-                color: "#FF4D6A",
-                fontFamily: "var(--font-body)",
-                transition: "all 0.2s",
-              }}
-              onMouseEnter={(e) =>
-                (e.currentTarget.style.background = "rgba(255,77,106,0.15)")
-              }
-              onMouseLeave={(e) =>
-                (e.currentTarget.style.background = "rgba(255,77,106,0.08)")
-              }
-            >
-              <LogOut size={14} aria-hidden="true" /> Logout
-            </button>
           </div>
         </motion.header>
 
@@ -506,6 +480,7 @@ export default function ChatPage() {
                   Welcome!
                 </div>
                 <div
+                  className="chat-composer"
                   style={{
                     fontSize: 14,
                     color: "#64748B",
@@ -550,7 +525,7 @@ export default function ChatPage() {
               key={msg.id}
               type={msg.role}
               content={msg.content}
-              author={msg.role === "user" ? userEmail || "user" : undefined}
+              author={msg.role === "user" ? "You" : undefined}
               timestamp={msg.timestamp}
               sources={msg.sources}
               isError={msg.isError}
@@ -627,7 +602,6 @@ export default function ChatPage() {
               transition: "border-color 0.2s, box-shadow 0.2s",
               boxShadow: "0 4px 24px rgba(0,0,0,0.3)",
             }}
-            onFocus={() => {}}
           >
             <textarea
               ref={textareaRef}

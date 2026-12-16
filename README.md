@@ -105,6 +105,7 @@ curl -X POST http://localhost:8000/api/v1/chat -H "Authorization: Bearer $TOKEN"
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 python -m spacy download en_core_web_sm
+# Install the configured SPACY_MODEL before starting; the app never downloads models at runtime.
 docker run -d -p 6379:6379 redis:7.2-alpine          # or any Redis; set REDIS_URL
 cp .env.example .env                                 # fill in keys (see above)
 uvicorn app.main:app --reload --port 8000
@@ -259,9 +260,10 @@ python -m eval.evaluator --api-url http://localhost:8000 --token $TOKEN \
   503/SSE `error` events when a required component is down.
 - **Redis connection refused** — start Redis or set `REDIS_URL` (Upstash in prod);
   rate-limited routes return 503 while Redis is down.
-- **Presidio unavailable** — install the configured spaCy model:
-  `python -m spacy download en_core_web_sm` (override with `SPACY_MODEL`), or set
-  `ENABLE_PII_REDACTION=false` for local dev (regex fallback then applies).
+- **Presidio startup fails** — install the configured spaCy model before starting:
+  `python -m spacy download en_core_web_sm` (override with `SPACY_MODEL`).
+  The application will fail startup rather than download a missing model at runtime.
+  `ENABLE_PII_REDACTION=false` disables PII redaction entirely.
 - **Changed embedding model, answers got worse/empty** — re-ingest:
   `python -m scripts.reingest`.
 

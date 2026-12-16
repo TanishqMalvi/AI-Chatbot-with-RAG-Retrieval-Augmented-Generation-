@@ -9,6 +9,8 @@ Blueprint §9:
 from __future__ import annotations
 
 import re
+from pathlib import Path
+from typing import Any
 
 import structlog
 
@@ -21,9 +23,8 @@ settings = get_settings()
 # PII redaction using Microsoft Presidio
 # ---------------------------------------------------------------------------
 
-_presidio_analyzer = None
-_presidio_anonymizer = None
-_presidio_unavailable = False
+_presidio_analyzer: Any | None = None
+_presidio_anonymizer: Any | None = None
 _PII_ENTITIES = (
     "EMAIL_ADDRESS",
     "PHONE_NUMBER",
@@ -33,33 +34,61 @@ _PII_ENTITIES = (
 )
 
 
-def _get_presidio():
-    """Lazy-load Presidio to avoid import overhead on startup."""
-    global _presidio_analyzer, _presidio_anonymizer, _presidio_unavailable
-    if _presidio_analyzer is None and not _presidio_unavailable:
-        try:
-            import spacy  # type: ignore
+def initialize_presidio() -> None:
+    """Build the Presidio engines once during startup without downloading models."""
+    global _presidio_analyzer, _presidio_anonymizer
 
-            # Prevent Presidio from triggering a large runtime spaCy download when
-            # the configured model has not been pre-installed (fall back to regex).
-            # Default is en_core_web_sm (~12MB vs ~560MB for en_core_web_lg) to fit
-            # Render free-tier RAM/image limits; override with SPACY_MODEL.
-            if not spacy.util.is_package(settings.spacy_model):
-                _presidio_unavailable = True
-                logger.warning(
-                    "presidio_not_available",
-                    reason=f"required spaCy model {settings.spacy_model} unavailable; using regex fallback",
-                )
-                return None, None
+    if not settings.enable_pii_redaction:
+        logger.info("presidio_disabled", spacy_model=settings.spacy_model)
+        return
+    if _presidio_analyzer is not None and _presidio_anonymizer is not None:
+        return
 
-            from presidio_analyzer import AnalyzerEngine  # type: ignore
-            from presidio_anonymizer import AnonymizerEngine  # type: ignore
+    import spacy  # type: ignore
 
-            _presidio_analyzer = AnalyzerEngine()
-            _presidio_anonymizer = AnonymizerEngine()
-        except Exception as exc:
-            _presidio_unavailable = True
-            logger.warning("presidio_not_available", error_type=type(exc).__name__)
+    model_name = settings.spacy_model
+    if not (spacy.util.is_package(model_name) or Path(model_name).exists()):
+        raise RuntimeError(
+            f"Configured spaCy model {model_name!r} is not installed. "
+            "Install it in the application image before startup."
+        )
+
+    try:
+        import tldextract
+
+        from presidio_analyzer import AnalyzerEngine  # type: ignore
+        from presidio_analyzer.nlp_engine import NlpEngineProvider  # type: ignore
+        from presidio_anonymizer import AnonymizerEngine  # type: ignore
+
+        # Presidio's email recognizer uses this module-level extractor.
+        tldextract.extract = tldextract.TLDExtract(
+            suffix_list_urls=(),
+            fallback_to_snapshot=True,
+        )
+        nlp_configuration = {
+            "nlp_engine_name": "spacy",
+            "models": [{"lang_code": "en", "model_name": model_name}],
+        }
+        nlp_engine = NlpEngineProvider(nlp_configuration=nlp_configuration).create_engine()
+        analyzer = AnalyzerEngine(nlp_engine=nlp_engine, supported_languages=["en"])
+        anonymizer = AnonymizerEngine()
+    except Exception as exc:
+        logger.error(
+            "presidio_initialization_failed",
+            spacy_model=model_name,
+            error_type=type(exc).__name__,
+        )
+        raise RuntimeError(
+            f"Could not initialize Presidio with configured spaCy model {model_name!r}."
+        ) from exc
+
+    _presidio_analyzer = analyzer
+    _presidio_anonymizer = anonymizer
+    logger.info("presidio_analyzer_initialized", spacy_model=model_name)
+
+
+def _get_presidio() -> tuple[Any | None, Any | None]:
+    """Return startup-initialized Presidio engines without loading models."""
     return _presidio_analyzer, _presidio_anonymizer
 
 

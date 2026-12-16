@@ -45,13 +45,14 @@ export const MessageBubble = ({
 
   return (
     <motion.div
+      role={isError ? "alert" : undefined}
       initial={{ opacity: 0, y: 16, scale: 0.97 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={{ type: "spring", stiffness: 300, damping: 28 }}
       style={{
         display: "flex",
         gap: 10,
-        maxWidth: "82%",
+        maxWidth: isError ? "100%" : "82%",
         marginLeft: isUser ? "auto" : undefined,
         flexDirection: isUser ? "row-reverse" : "row",
         alignItems: "flex-start",
@@ -83,13 +84,20 @@ export const MessageBubble = ({
           borderRadius: isUser ? "18px 6px 18px 18px" : "6px 18px 18px 18px",
           background: isUser
             ? "linear-gradient(135deg, #00D4FF, #7B61FF)"
-            : "rgba(255,255,255,0.05)",
-          border: isUser ? "none" : "1px solid rgba(255,255,255,0.08)",
+            : isError
+              ? "rgba(255,77,106,0.09)"
+              : "rgba(255,255,255,0.05)",
+          border: isUser
+            ? "none"
+            : isError
+              ? "1px solid rgba(255,77,106,0.35)"
+              : "1px solid rgba(255,255,255,0.08)",
           backdropFilter: isUser ? "none" : "blur(12px)",
           boxShadow: isUser
             ? "0 4px 20px rgba(0,212,255,0.2)"
             : "0 4px 20px rgba(0,0,0,0.3)",
           minWidth: 60,
+          flex: isError ? 1 : undefined,
         }}
       >
         <div
@@ -105,7 +113,7 @@ export const MessageBubble = ({
           <span style={{ fontWeight: 600 }}>
             {isUser ? author || "You" : "HealthTech AI"}
           </span>
-          {timestamp && (
+          {timestamp && !isError && (
             <span>
               {timestamp.toLocaleTimeString([], {
                 hour: "2-digit",
@@ -119,7 +127,7 @@ export const MessageBubble = ({
           style={{
             fontSize: 14,
             lineHeight: 1.65,
-            color: isUser ? "#fff" : "#CBD5E1",
+            color: isUser ? "#fff" : isError ? "#FFD3DA" : "#CBD5E1",
             fontFamily: isUser ? "var(--font-body)" : "var(--font-body)",
           }}
         >
@@ -220,7 +228,7 @@ export const MessageBubble = ({
           </div>
         )}
 
-        {!isUser && (
+        {!isUser && !isError && (
           <button
             type="button"
             onClick={handleCopy}

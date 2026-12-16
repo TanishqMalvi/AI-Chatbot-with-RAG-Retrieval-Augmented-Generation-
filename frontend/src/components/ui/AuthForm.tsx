@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { LoaderCircle, UserRound } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { authApi } from "../../lib/api";
+import { authApi, getApiErrorMessage } from "../../lib/api";
 import { clsx } from "clsx";
 
 type FormErrors = Record<string, string>;
@@ -51,7 +51,7 @@ export const AuthForm = ({ onLogin }: { onLogin: () => void }) => {
       }
       onLogin();
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : "Login failed.";
+      const message = getApiErrorMessage(error, "Login failed.");
       setErrors({ form: message });
     }
   };

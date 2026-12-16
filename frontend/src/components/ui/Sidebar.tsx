@@ -1,14 +1,15 @@
 "use client";
 import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { LogOut, MessageSquare, PanelLeftClose, PanelLeftOpen, UserRound } from "lucide-react";
+import { LogOut, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, UserRound } from "lucide-react";
 import { authApi } from "../../lib/api";
 
 interface SidebarProps {
   onLogout: () => void;
+  onNewChat: () => void;
 }
 
-export const Sidebar = ({ onLogout }: SidebarProps) => {
+export const Sidebar = ({ onLogout, onNewChat }: SidebarProps) => {
   const [collapsed, setCollapsed] = useState(
     () => typeof window !== "undefined" && window.innerWidth < 768,
   );
@@ -44,6 +45,16 @@ export const Sidebar = ({ onLogout }: SidebarProps) => {
           transition: all 0.2s; margin-bottom: 20px;
         }
         .sidebar-toggle-btn:hover { background: rgba(255,255,255,0.08); color: #F8FAFC; }
+        .sidebar-new-chat-btn {
+          width: 100%; padding: 10px 12px; border-radius: 10px;
+          border: 1px solid rgba(0,212,255,0.28);
+          background: rgba(0,212,255,0.08); color: #7DD3FC;
+          font-size: 13px; font-family: var(--font-body); font-weight: 600;
+          cursor: pointer; display: flex; align-items: center;
+          justify-content: ${collapsed ? "center" : "flex-start"}; gap: 8px;
+          transition: all 0.2s; margin-bottom: 20px;
+        }
+        .sidebar-new-chat-btn:hover { background: rgba(0,212,255,0.16); }
       `}</style>
 
       <motion.aside
@@ -85,6 +96,17 @@ export const Sidebar = ({ onLogout }: SidebarProps) => {
           aria-expanded={!collapsed}
         >
           {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+        </button>
+
+        <button
+          type="button"
+          className="sidebar-new-chat-btn"
+          onClick={onNewChat}
+          aria-label="New chat"
+          title="New chat"
+        >
+          <Plus size={16} aria-hidden="true" />
+          {!collapsed && <span>New chat</span>}
         </button>
 
         {/* User profile */}

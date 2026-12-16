@@ -176,10 +176,27 @@ async def lifespan(application: FastAPI):
         "reranker": {"status": "not_initialized"},
         "vector_db": {"status": "not_initialized"},
         "redis": {"status": "not_checked"},
+        "presidio": {"status": "not_initialized"},
     }
 
     await asyncio.to_thread(init_db)
     await asyncio.to_thread(seed_admin_user)
+
+    from app.guardrails.input_guard import initialize_presidio
+
+    try:
+        await asyncio.to_thread(initialize_presidio)
+        application.state.component_status["presidio"] = {"status": "healthy"}
+    except Exception as exc:
+        application.state.component_status["presidio"] = {"status": "degraded"}
+        logger.error(
+            "startup_component_degraded",
+            component="presidio",
+            spacy_model=settings.spacy_model,
+            error_type=type(exc).__name__,
+            error=str(exc),
+        )
+        raise RuntimeError(f"Presidio startup failed: {exc}") from exc
 
     try:
         await asyncio.to_thread(initialize_llm)

@@ -11,12 +11,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import time
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any, Literal
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field, field_validator
 
@@ -56,11 +60,142 @@ def _log_stage_timing(stage: str, started: float, request_id: str) -> None:
 
 def _format_history(history: list[dict[str, str]]) -> str:
     parts = []
-    for turn in history[-6:]:
+    for turn in history[-4:]:
         role = turn["role"]
         content = redact_pii(turn["content"])[0] if role == "user" else turn["content"]
         parts.append(f'<turn role="{role}">{json.dumps(content)}</turn>')
     return "\n".join(parts) if parts else "None"
+
+
+def _provider_response_details(exc: BaseException) -> tuple[int | None, Any]:
+    current: BaseException | None = exc
+    visited: set[int] = set()
+    while current is not None and id(current) not in visited:
+        visited.add(id(current))
+        response = getattr(current, "response", None)
+        status = getattr(current, "status_code", None)
+        if status is None and response is not None:
+            status = getattr(response, "status_code", None)
+        headers = getattr(response, "headers", None) if response is not None else None
+        if headers is None:
+            headers = getattr(current, "headers", None)
+        try:
+            status_code = int(status) if status is not None else None
+        except (TypeError, ValueError):
+            status_code = None
+        if status_code is not None or headers is not None:
+            return status_code, headers
+        current = current.__cause__ or current.__context__
+    return None, None
+
+
+def _retry_after_seconds(headers: Any) -> float | None:
+    if headers is None or not hasattr(headers, "get"):
+        return None
+    value = headers.get("Retry-After") or headers.get("retry-after")
+    if not isinstance(value, str | int | float):
+        return None
+    try:
+        seconds = float(value)
+        return max(0.0, seconds) if math.isfinite(seconds) else None
+    except (TypeError, ValueError, OverflowError):
+        try:
+            retry_at = parsedate_to_datetime(str(value))
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=UTC)
+        return max(0.0, (retry_at - datetime.now(UTC)).total_seconds())
+
+
+def _is_timeout_error(exc: BaseException) -> bool:
+    current: BaseException | None = exc
+    visited: set[int] = set()
+    while current is not None and id(current) not in visited:
+        visited.add(id(current))
+        if isinstance(current, TimeoutError) or "timeout" in type(current).__name__.lower():
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def _provider_error_details(exc: BaseException) -> tuple[int, dict[str, str]]:
+    status_code, headers = _provider_response_details(exc)
+    retry_after = _retry_after_seconds(headers)
+    if status_code == 429:
+        if retry_after is not None:
+            seconds = max(1, math.ceil(retry_after))
+            message = f"The AI service is busy. Please try again in {seconds} seconds."
+        else:
+            message = "The AI service is busy. Please try again shortly."
+        return 429, {"code": "rate_limited", "message": message}
+    if status_code == 408 or _is_timeout_error(exc):
+        return 504, {"code": "timeout", "message": "The AI service timed out. Please try again."}
+    if status_code in {401, 403}:
+        return 502, {
+            "code": "provider_auth_error",
+            "message": "The AI service could not authenticate this request. Please contact support.",
+        }
+    if status_code is not None and status_code >= 500:
+        return 502, {
+            "code": "provider_unavailable",
+            "message": "The AI service is temporarily unavailable. Please try again.",
+        }
+    return 503, {
+        "code": "provider_error",
+        "message": "Generation service temporarily unavailable.",
+    }
+
+
+def _groq_retry_delay(exc: BaseException) -> float | None:
+    if settings.llm_provider != "groq":
+        return None
+    status_code, headers = _provider_response_details(exc)
+    if status_code != 429:
+        return None
+    retry_after = _retry_after_seconds(headers)
+    return min(retry_after, 10.0) if retry_after is not None else None
+
+
+async def _ainvoke_with_groq_retry(llm: Any, messages: list[Any]) -> Any:
+    try:
+        return await llm.ainvoke(messages)
+    except Exception as exc:
+        delay = _groq_retry_delay(exc)
+        if delay is None:
+            raise
+        logger.warning("groq_rate_limit_retry", retry_after_seconds=delay)
+        await asyncio.sleep(delay)
+        return await llm.ainvoke(messages)
+
+
+async def _astream_with_groq_retry(llm: Any, messages: list[Any]) -> AsyncIterator[Any]:
+    stream = llm.astream(messages).__aiter__()
+    try:
+        first_chunk = await stream.__anext__()
+    except StopAsyncIteration:
+        return
+    except Exception as exc:
+        delay = _groq_retry_delay(exc)
+        if delay is None:
+            raise
+        logger.warning("groq_rate_limit_retry", retry_after_seconds=delay)
+        await asyncio.sleep(delay)
+        async for chunk in llm.astream(messages):
+            yield chunk
+        return
+    yield first_chunk
+    async for chunk in stream:
+        yield chunk
+
+
+def _provider_error_response(exc: BaseException) -> JSONResponse:
+    status_code, error = _provider_error_details(exc)
+    return JSONResponse(status_code=status_code, content={"error": error})
+
+
+def _sse_error(code: str, message: str) -> str:
+    return _sse_event("error", {"error": {"code": code, "message": message}})
 
 
 # ---------------------------------------------------------------------------
@@ -147,7 +282,7 @@ async def chat(
     body: ChatRequest,
     request: Request,
     user: UserContext = Depends(get_current_user),
-) -> ChatResponse:
+) -> ChatResponse | JSONResponse:
     """
     RAG chat endpoint.
 
@@ -263,14 +398,16 @@ async def chat(
     generation_started = time.perf_counter()
     try:
         llm = get_llm()
-        ai_message = await llm.ainvoke(messages)
+        ai_message = await _ainvoke_with_groq_retry(llm, messages)
         raw_answer = ai_message.content if isinstance(ai_message.content, str) else str(ai_message.content)
     except Exception as exc:
-        logger.error("llm_generation_failed", error_type=type(exc).__name__)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Generation service temporarily unavailable.",
-        ) from exc
+        status_code, _ = _provider_error_details(exc)
+        logger.error(
+            "llm_generation_failed",
+            error_type=type(exc).__name__,
+            provider_status=status_code,
+        )
+        return _provider_error_response(exc)
     _log_stage_timing("generate", generation_started, request_id)
 
     # ── Step 6: Output guardrails ─────────────────────────────────────────
@@ -354,7 +491,7 @@ async def chat_stream(
             )
         except Exception as exc:
             logger.error("input_guard_failed", error_type=type(exc).__name__)
-            yield _sse_event("error", {"detail": "Input safety checks are temporarily unavailable."})
+            yield _sse_error("input_guard_unavailable", "Input safety checks are temporarily unavailable.")
             return
         _log_stage_timing("input_guard", guard_started, request_id)
 
@@ -365,7 +502,7 @@ async def chat_stream(
                 details={"query_length": len(body.query)},
                 request_id=request_id,
             )
-            yield _sse_event("error", {"detail": "Query contains potentially harmful content and cannot be processed."})
+            yield _sse_error("invalid_query", "Query contains potentially harmful content and cannot be processed.")
             return
 
         if pii_types:
@@ -377,7 +514,7 @@ async def chat_stream(
             rewritten_queries = await rewrite_query(clean_query, strategy=strategy)
         except Exception as exc:
             logger.error("query_rewrite_failed", error_type=type(exc).__name__)
-            yield _sse_event("error", {"detail": "Query processing is temporarily unavailable."})
+            yield _sse_error("query_processing_unavailable", "Query processing is temporarily unavailable.")
             return
         _log_stage_timing("rewrite", rewrite_started, request_id)
 
@@ -409,15 +546,11 @@ async def chat_stream(
                 yield ": keep-alive\n\n"
         except Exception as exc:
             logger.error("chat_retrieval_failed", request_id=request_id, error_type=type(exc).__name__)
-            yield _sse_event(
-                "error",
-                {
-                    "detail": (
-                        "Knowledge retrieval timed out."
-                        if isinstance(exc, TimeoutError)
-                        else "Knowledge retrieval is temporarily unavailable."
-                    )
-                },
+            yield _sse_error(
+                "retrieval_timeout" if isinstance(exc, TimeoutError) else "retrieval_unavailable",
+                "Knowledge retrieval timed out."
+                if isinstance(exc, TimeoutError)
+                else "Knowledge retrieval is temporarily unavailable.",
             )
             return
         _log_stage_timing("retrieval_pipeline", retrieval_started, request_id)
@@ -431,7 +564,7 @@ async def chat_stream(
             history = await asyncio.to_thread(_format_history, body.conversation_history)
         except Exception as exc:
             logger.error("conversation_history_guard_failed", error_type=type(exc).__name__)
-            yield _sse_event("error", {"detail": "Conversation safety checks are temporarily unavailable."})
+            yield _sse_error("conversation_safety_unavailable", "Conversation safety checks are temporarily unavailable.")
             return
 
         system_content = SYSTEM_PROMPT.format(context=context, history=history)
@@ -457,7 +590,7 @@ async def chat_stream(
             low_confidence = is_low_confidence(chunks)
         except Exception as exc:
             logger.error("output_guard_failed", error_type=type(exc).__name__)
-            yield _sse_event("error", {"detail": "Response validation is temporarily unavailable."})
+            yield _sse_error("response_validation_unavailable", "Response validation is temporarily unavailable.")
             return
         if low_confidence:
             for token in LOW_CONFIDENCE_RESPONSE.split(" "):
@@ -488,7 +621,7 @@ async def chat_stream(
         generation_started = time.perf_counter()
         try:
             llm = get_llm()
-            async for chunk in llm.astream(messages):
+            async for chunk in _astream_with_groq_retry(llm, messages):
                 delta = ""
                 if isinstance(chunk.content, str):
                     delta = chunk.content
@@ -502,8 +635,13 @@ async def chat_stream(
                     raw_answer += delta
                     yield _sse_event("token", {"content": delta})
         except Exception as exc:
-            logger.error("llm_stream_failed", error_type=type(exc).__name__)
-            yield _sse_event("error", {"detail": "Generation service temporarily unavailable."})
+            status_code, error = _provider_error_details(exc)
+            logger.error(
+                "llm_stream_failed",
+                error_type=type(exc).__name__,
+                provider_status=status_code,
+            )
+            yield _sse_error(error["code"], error["message"])
             return
         _log_stage_timing("generate", generation_started, request_id)
 
@@ -513,7 +651,7 @@ async def chat_stream(
             hallucinated = await llm_hallucination_check(final_answer, chunks)
         except Exception as exc:
             logger.error("output_guard_failed", error_type=type(exc).__name__)
-            yield _sse_event("error", {"detail": "Response validation is temporarily unavailable."})
+            yield _sse_error("response_validation_unavailable", "Response validation is temporarily unavailable.")
             return
         _log_stage_timing("guard", output_guard_started, request_id)
         if hallucinated:
@@ -562,7 +700,12 @@ async def chat_stream(
             )
             yield _sse_event(
                 "error",
-                {"detail": "The chat request could not be completed. Please try again."},
+                {
+                    "error": {
+                        "code": "chat_request_failed",
+                        "message": "The chat request could not be completed. Please try again.",
+                    }
+                },
             )
 
     return StreamingResponse(

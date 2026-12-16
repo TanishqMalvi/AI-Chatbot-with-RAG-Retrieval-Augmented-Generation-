@@ -51,46 +51,100 @@ apiClient.interceptors.response.use(
 
 export type ApiErrorKind = "network" | "auth" | "rate_limited" | "server" | "timeout" | "unknown";
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function cleanErrorMessage(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const message = value.trim();
+  return message && message !== "[object Object]" ? message : undefined;
+}
+
+function extractErrorMessage(value: unknown, seen = new Set<object>()): string | undefined {
+  if (axios.isAxiosError(value)) {
+    if (seen.has(value)) return undefined;
+    seen.add(value);
+    const responseMessage = extractErrorMessage(value.response?.data, seen);
+    if (responseMessage) return responseMessage;
+    return cleanErrorMessage(value.message);
+  }
+
+  const directMessage = value instanceof Error ? cleanErrorMessage(value.message) : cleanErrorMessage(value);
+  if (directMessage) return directMessage;
+  if (!isRecord(value) || seen.has(value)) return undefined;
+  seen.add(value);
+
+  for (const key of ["error", "detail", "message", "response", "data"]) {
+    const message = extractErrorMessage(value[key], seen);
+    if (message) return message;
+  }
+  return undefined;
+}
+
+function extractErrorCode(value: unknown): string | undefined {
+  if (!isRecord(value)) return undefined;
+  if (typeof value.code === "string") return value.code.toLowerCase();
+  return extractErrorCode(value.error);
+}
+
+function extractErrorStatus(value: unknown): number | undefined {
+  if (!isRecord(value)) return undefined;
+  if (axios.isAxiosError(value) && value.response?.status) return value.response.status;
+  const response = isRecord(value.response) ? value.response : undefined;
+  const status = value.status ?? value.status_code ?? response?.status;
+  return typeof status === "number" ? status : undefined;
+}
+
 /** Classify an error for friendly UI messaging. */
 export function classifyError(err: unknown): { kind: ApiErrorKind; message: string; status?: number } {
-  if (axios.isAxiosError(err)) {
-    const status = err.response?.status;
-    const detail = err.response?.data?.detail;
-    const detailStr = typeof detail === "string" ? detail : "";
-    if (!err.response) {
-      if (err.code === "ECONNABORTED" || err.message?.includes("timeout")) {
-        return { kind: "timeout", message: "The request timed out. The server may be waking up — please try again." };
-      }
-      return { kind: "network", message: "Can't reach the server, please try again in a moment." };
-    }
-    if (status === 401) return { kind: "auth", message: "Your session has expired. Please sign in again.", status };
-    if (status === 429) return { kind: "rate_limited", message: "Too many requests. Please wait a moment and try again.", status };
-    if (status && status >= 500) return { kind: "server", message: detailStr || "The server had a problem. Please try again in a moment.", status };
-    if (status === 409) return { kind: "server", message: detailStr || "That email is already registered. Try signing in.", status };
-    if (detailStr) return { kind: "unknown", message: detailStr, status };
-    return { kind: "unknown", message: `Request failed (${status}).`, status };
+  const status = extractErrorStatus(err);
+  const message = extractErrorMessage(err) || "Something went wrong. Please try again.";
+  const code = extractErrorCode(err);
+  const axiosError = axios.isAxiosError(err) ? err : undefined;
+
+  if (status === 401 || code === "auth") {
+    return { kind: "auth", message: "Your session has expired. Please sign in again.", status };
   }
-  if (err instanceof Error) {
-    if (err.name === "AbortError") return { kind: "timeout", message: "The request timed out. Please try again." };
-    if (/timed out|timeout/i.test(err.message)) return { kind: "timeout", message: "The response timed out. The server may be waking up — please try again." };
-    if (/failed to fetch|network/i.test(err.message)) return { kind: "network", message: "Can't reach the server, please try again in a moment." };
-    if (/session expired|unauthorized/i.test(err.message)) return { kind: "auth", message: "Your session has expired. Please sign in again." };
-    return { kind: "unknown", message: err.message };
+  if (status === 429 || code === "rate_limited" || code === "rate_limit") {
+    return { kind: "rate_limited", message, status };
   }
-  return { kind: "unknown", message: "Something went wrong. Please try again." };
+  if (
+    status === 408 ||
+    status === 504 ||
+    code === "timeout" ||
+    (axiosError && (axiosError.code === "ECONNABORTED" || /timeout/i.test(axiosError.message))) ||
+    /timed out|timeout/i.test(message)
+  ) {
+    return { kind: "timeout", message, status };
+  }
+  if (status === 409) {
+    return { kind: "server", message, status };
+  }
+  if (status !== undefined && status >= 500) {
+    return { kind: "server", message, status };
+  }
+  if (
+    (!axiosError || !axiosError.response) &&
+    /failed to fetch|network|can't reach/i.test(message)
+  ) {
+    return { kind: "network", message, status };
+  }
+  if (/session expired|unauthorized/i.test(message)) {
+    return { kind: "auth", message: "Your session has expired. Please sign in again.", status };
+  }
+  if (axiosError && !axiosError.response) {
+    return { kind: "network", message: "Can't reach the server, please try again in a moment." };
+  }
+  return { kind: "unknown", message, status };
 }
 
 export function getApiErrorMessage(err: unknown, fallback: string): string {
-  // Prefer a friendly classified message; fall back to server detail for 4xx validation.
   const { message, kind } = classifyError(err);
   if (kind === "network" || kind === "timeout" || kind === "server" || kind === "rate_limited" || kind === "auth") {
     return message;
   }
-  if (axios.isAxiosError(err)) {
-    const detail = err.response?.data?.detail;
-    if (typeof detail === "string" && detail.trim()) return detail;
-  }
-  return message || fallback;
+  return extractErrorMessage(err) || message || fallback;
 }
 
 export const authApi = {
@@ -121,7 +175,7 @@ export interface StreamCallbacks {
   onToken: (content: string) => void;
   onMetadata: (data: { request_id: string; sources: any[] }) => void;
   onDone: (data: { answer: string; confidence: number; latency_ms: number; request_id: string; guardrail_meta: any }) => void;
-  onError: (error: string) => void;
+  onError: (error: unknown) => void;
   onWaking?: () => void;
 }
 
@@ -193,8 +247,11 @@ export const chatApi = {
             throw new Error("Session expired or unauthorized");
           }
           const errorData = await response.json().catch(() => ({}));
-          if (response.status === 429) throw new Error("Too many requests. Please wait a moment and try again.");
-          throw new Error(errorData.detail || `HTTP ${response.status}: ${response.statusText}`);
+          callbacks.onError({
+            status: response.status,
+            response: { status: response.status, data: errorData },
+          });
+          return;
         }
         if (!response.body) throw new Error("No response body");
 
@@ -223,7 +280,7 @@ export const chatApi = {
                 if (eventType === "metadata") callbacks.onMetadata(data);
                 else if (eventType === "token" && data.content) callbacks.onToken(data.content);
                 else if (eventType === "done") callbacks.onDone(data);
-                else if (eventType === "error") callbacks.onError(data.detail || "An error occurred");
+                else if (eventType === "error") callbacks.onError(data);
               } catch (parseError) {
                 console.error("Failed to parse SSE data:", parseError, eventData);
               }
@@ -285,7 +342,10 @@ export interface HealthData {
 
 export const healthApi = {
   check: async (): Promise<HealthData> => {
-    const response = await apiClient.get("/health", { timeout: 10000 });
+    const response = await apiClient.get("/health", {
+      timeout: 10000,
+      validateStatus: () => true,
+    });
     return response.data;
   },
   /** Lightweight readiness probe used for the "waking up server" state. */

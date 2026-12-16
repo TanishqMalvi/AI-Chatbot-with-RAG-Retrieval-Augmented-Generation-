@@ -37,7 +37,7 @@ class _FastembedEmbedder:
     def __init__(self, model: str) -> None:
         from fastembed import TextEmbedding  # type: ignore
 
-        self._model = TextEmbedding(model_name=model)
+        self._model = TextEmbedding(model_name=model, local_files_only=True)
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         # fastembed may return a list or a generator depending on version.
@@ -54,7 +54,7 @@ def get_embedder() -> EmbedderProtocol:
 
     - fastembed (default): ONNX model in-process via fastembed. No server needed;
       suitable for Render free tier. Changing model requires re-ingestion.
-    - huggingface: sentence-transformers locally. First run downloads the model.
+    - huggingface: sentence-transformers locally; the model must already be cached.
     - openai: Uses OpenAI text-embedding model. Requires OPENAI_API_KEY.
     - ollama: Uses Ollama nomic-embed-text locally. Requires Ollama running
       (cannot run on Render). Run: ollama pull nomic-embed-text
@@ -86,7 +86,10 @@ def get_embedder() -> EmbedderProtocol:
 
         model = settings.huggingface_embedding_model
         logger.info("loading_embedder", provider="huggingface", model=model)
-        return HuggingFaceEmbeddings(model_name=model)
+        return HuggingFaceEmbeddings(
+            model_name=model,
+            model_kwargs={"local_files_only": True},
+        )
 
     # Default: OpenAI embeddings
     from langchain_openai import OpenAIEmbeddings

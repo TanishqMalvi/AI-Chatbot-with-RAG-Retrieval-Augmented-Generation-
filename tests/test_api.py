@@ -73,6 +73,7 @@ def test_health_check():
         "reranker": {"status": "healthy"},
         "vector_db": {"status": "healthy"},
         "redis": {"status": "healthy"},
+        "presidio": {"status": "healthy"},
     }
     with (
         patch("app.api.health._check_vector_db"),
@@ -82,7 +83,14 @@ def test_health_check():
     assert resp.status_code == 200
     data = resp.json()
     assert data["status"] == "healthy"
-    assert set(data["components"]) == {"llm", "embedding", "reranker", "vector_db", "redis"}
+    assert set(data["components"]) == {
+        "llm",
+        "embedding",
+        "reranker",
+        "vector_db",
+        "redis",
+        "presidio",
+    }
     assert "HealthTech" in data["service"]
 
 
@@ -114,6 +122,50 @@ def test_jwt_startup_validation_rejects_repeated_secret(monkeypatch):
 def test_root_redirect():
     resp = client.get("/")
     assert resp.status_code == 200
+
+
+def test_ready_flips_after_startup_warmups_finish_even_if_redis_is_not_checked(monkeypatch):
+    monkeypatch.setattr(
+        app.state,
+        "component_status",
+        {
+            "llm": {"status": "healthy"},
+            "embedding": {"status": "healthy"},
+            "reranker": {"status": "healthy"},
+            "vector_db": {"status": "healthy"},
+            "presidio": {"status": "healthy"},
+            "redis": {"status": "not_checked"},
+        },
+        raising=False,
+    )
+    monkeypatch.setattr(app.state, "starting", False, raising=False)
+
+    response = client.get("/ready")
+
+    assert response.status_code == 200
+    assert response.json()["ready"] is True
+
+
+def test_ready_stays_false_until_presidio_warmup_finishes(monkeypatch):
+    monkeypatch.setattr(
+        app.state,
+        "component_status",
+        {
+            "llm": {"status": "healthy"},
+            "embedding": {"status": "healthy"},
+            "reranker": {"status": "healthy"},
+            "vector_db": {"status": "healthy"},
+            "presidio": {"status": "not_initialized"},
+            "redis": {"status": "not_checked"},
+        },
+        raising=False,
+    )
+    monkeypatch.setattr(app.state, "starting", False, raising=False)
+
+    response = client.get("/ready")
+
+    assert response.status_code == 503
+    assert response.json()["ready"] is False
 
 
 # ---------------------------------------------------------------------------
@@ -243,6 +295,182 @@ def test_chat_success(mock_rag_pipeline):
     assert "sources" in data
     assert "confidence" in data
     assert "latency_ms" in data
+
+
+def test_chat_retries_groq_rate_limit_once_and_caps_wait(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.retrieval.retriever import RetrievedChunk
+
+    class RateLimitError(Exception):
+        status_code = 429
+        response = SimpleNamespace(headers={"Retry-After": "20"})
+
+    _, token = create_test_user()
+    chunks = [RetrievedChunk("c1", "PTO policy information", 0.95, {})]
+    model = MagicMock()
+    model.ainvoke = AsyncMock(
+        side_effect=[
+            RateLimitError(),
+            MagicMock(content="HealthTech provides 20 days PTO. [Source: benefits_overview.md]"),
+        ]
+    )
+    sleep = AsyncMock()
+    with (
+        patch("app.api.chat.settings.llm_provider", "groq"),
+        patch("app.api.chat.asyncio.sleep", new=sleep),
+        patch(
+            "app.api.chat.rewrite_query",
+            new=AsyncMock(return_value=["What is the PTO policy?"]),
+        ),
+        patch("app.api.chat.retrieve_and_rerank", return_value=chunks),
+        patch("app.api.chat.get_llm", return_value=model),
+        patch(
+            "app.api.chat.validate_output",
+            new=AsyncMock(
+                return_value=(
+                    "HealthTech provides 20 days PTO. [Source: benefits_overview.md]",
+                    {"confidence": 0.9, "citations_present": True, "low_confidence": False},
+                )
+            ),
+        ),
+    ):
+        response = client.post(
+            "/api/v1/chat",
+            json={"query": "What is the PTO policy?"},
+            headers=auth_header(token),
+        )
+
+    assert response.status_code == 200
+    assert model.ainvoke.await_count == 2
+    sleep.assert_awaited_once_with(10.0)
+
+
+def test_chat_returns_structured_provider_error_after_single_retry(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.retrieval.retriever import RetrievedChunk
+
+    class RateLimitError(Exception):
+        status_code = 429
+        response = SimpleNamespace(headers={"Retry-After": "2"})
+
+    _, token = create_test_user()
+    chunks = [RetrievedChunk("c1", "PTO policy information", 0.95, {})]
+    model = MagicMock()
+    model.ainvoke = AsyncMock(side_effect=[RateLimitError(), RateLimitError()])
+    with (
+        patch("app.api.chat.settings.llm_provider", "groq"),
+        patch("app.api.chat.asyncio.sleep", new=AsyncMock()),
+        patch(
+            "app.api.chat.rewrite_query",
+            new=AsyncMock(return_value=["What is the PTO policy?"]),
+        ),
+        patch("app.api.chat.retrieve_and_rerank", return_value=chunks),
+        patch("app.api.chat.get_llm", return_value=model),
+    ):
+        response = client.post(
+            "/api/v1/chat",
+            json={"query": "What is the PTO policy?"},
+            headers=auth_header(token),
+        )
+
+    assert response.status_code == 429
+    assert response.json() == {
+        "error": {
+            "code": "rate_limited",
+            "message": "The AI service is busy. Please try again in 2 seconds.",
+        }
+    }
+    assert model.ainvoke.await_count == 2
+
+
+@pytest.mark.parametrize(
+    ("provider_status", "expected_status", "expected_code"),
+    [
+        (401, 502, "provider_auth_error"),
+        (403, 502, "provider_auth_error"),
+        (408, 504, "timeout"),
+        (500, 502, "provider_unavailable"),
+    ],
+)
+def test_provider_errors_map_to_stable_codes(provider_status, expected_status, expected_code):
+    from types import SimpleNamespace
+
+    from app.api.chat import _provider_error_details
+
+    class ProviderError(Exception):
+        def __init__(self, status_code):
+            self.status_code = status_code
+            self.response = SimpleNamespace(headers={})
+
+    status_code, error = _provider_error_details(ProviderError(provider_status))
+
+    assert status_code == expected_status
+    assert error["code"] == expected_code
+    assert isinstance(error["message"], str)
+
+
+def test_timeout_provider_error_maps_to_timeout_code():
+    from app.api.chat import _provider_error_details
+
+    status_code, error = _provider_error_details(TimeoutError("provider timed out"))
+
+    assert status_code == 504
+    assert error["code"] == "timeout"
+
+
+def test_chat_stream_emits_structured_provider_error_after_single_retry():
+    from types import SimpleNamespace
+
+    from app.retrieval.retriever import RetrievedChunk
+
+    class RateLimitError(Exception):
+        status_code = 429
+        response = SimpleNamespace(headers={"Retry-After": "1"})
+
+    async def failing_stream(_messages):
+        raise RateLimitError()
+        yield MagicMock()
+
+    _, token = create_test_user()
+    chunks = [RetrievedChunk("c1", "PTO policy information", 0.95, {})]
+    model = MagicMock()
+    model.astream = MagicMock(side_effect=failing_stream)
+    with (
+        patch("app.api.chat.settings.llm_provider", "groq"),
+        patch("app.api.chat.asyncio.sleep", new=AsyncMock()),
+        patch(
+            "app.api.chat.rewrite_query",
+            new=AsyncMock(return_value=["What is the PTO policy?"]),
+        ),
+        patch("app.api.chat.retrieve_and_rerank", return_value=chunks),
+        patch("app.api.chat.get_llm", return_value=model),
+    ):
+        response = client.post(
+            "/api/v1/chat/stream",
+            json={"query": "What is the PTO policy?"},
+            headers=auth_header(token),
+        )
+
+    assert response.status_code == 200
+    assert 'event: error\ndata: {"error": {"code": "rate_limited"' in response.text
+    assert model.astream.call_count == 2
+
+
+def test_format_history_limits_llm_context_to_last_four_turns():
+    from app.api.chat import _format_history
+
+    history = [
+        {"role": "user" if index % 2 == 0 else "assistant", "content": f"turn {index}"}
+        for index in range(6)
+    ]
+
+    formatted = _format_history(history)
+
+    assert "turn 0" not in formatted
+    assert "turn 1" not in formatted
+    assert all(f"turn {index}" in formatted for index in range(2, 6))
 
 
 def test_chat_stream_reports_retrieval_failures():

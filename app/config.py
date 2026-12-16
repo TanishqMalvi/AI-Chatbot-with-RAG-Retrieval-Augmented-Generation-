@@ -87,7 +87,7 @@ class Settings(BaseSettings):
     frontend_origins: str = "http://localhost:3000"
     llm_timeout_seconds: int = 30
     retrieval_timeout_seconds: int = 60
-    max_output_tokens: int = 1024
+    max_output_tokens: int = 600
     max_conversation_turns: int = 12
     max_history_message_chars: int = 2000
     max_upload_bytes: int = 10 * 1024 * 1024

@@ -346,8 +346,9 @@ export default function LoginPage() {
                 aria-pressed={showPassword}
                 style={{
                   position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)",
-                  background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.12)",
-                  borderRadius: 6, color: "#CBD5E1", fontSize: 11, padding: "4px 8px", cursor: "pointer",
+                  background: "rgba(0,212,255,0.18)", border: "1px solid rgba(0,212,255,0.5)",
+                  borderRadius: 7, color: "#F8FAFC", fontSize: 12, fontWeight: 700,
+                  padding: "5px 10px", cursor: "pointer", boxShadow: "0 0 12px rgba(0,212,255,0.12)",
                 }}
               >
                 {showPassword ? "Hide" : "Show"}
