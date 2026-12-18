@@ -297,6 +297,92 @@ def test_chat_success(mock_rag_pipeline):
     assert "latency_ms" in data
 
 
+def test_chat_sources_group_duplicate_filenames_by_best_chunk():
+    from app.api.chat import _build_sources
+    from app.retrieval.retriever import RetrievedChunk
+
+    chunks = [
+        RetrievedChunk(
+            "diabetes-1",
+            "First diabetes passage.",
+            0.72,
+            {"doc_id": "diabetes", "filename": "diabetes_management_overview.md", "section": "Overview"},
+        ),
+        RetrievedChunk(
+            "pregnancy-1",
+            "Pregnancy passage.",
+            0.18,
+            {"doc_id": "pregnancy", "filename": "pregnancy_prenatal_care_overview.md"},
+        ),
+        RetrievedChunk(
+            "diabetes-2",
+            "Second diabetes passage.",
+            0.09,
+            {"doc_id": "diabetes", "filename": "diabetes_management_overview.md", "section": "Treatment"},
+        ),
+    ]
+
+    sources = _build_sources(chunks)
+
+    assert [source.filename for source in sources] == [
+        "diabetes_management_overview.md",
+        "pregnancy_prenatal_care_overview.md",
+    ]
+    assert [source.score for source in sources] == [0.72, 0.18]
+    assert sources[0].section == "Overview"
+
+
+@pytest.mark.parametrize(
+    ("query", "score", "expected_fallback"),
+    [
+        ("What are the latest diabetes treatment protocols?", 0.07279023, False),
+        ("What's the weather on Mars?", 0.00001603, True),
+    ],
+)
+def test_chat_confidence_guard_accepts_in_scope_and_abstains_out_of_scope(
+    monkeypatch,
+    query,
+    score,
+    expected_fallback,
+):
+    from app.generation.prompts import LOW_CONFIDENCE_RESPONSE
+    from app.guardrails import output_guard
+    from app.retrieval.retriever import RetrievedChunk
+
+    _, token = create_test_user()
+    chunk = RetrievedChunk(
+        "candidate",
+        "Context for confidence guard test.",
+        score,
+        {"doc_id": "doc", "filename": "test.md"},
+    )
+    model = MagicMock()
+    model.ainvoke = AsyncMock(return_value=MagicMock(content="Grounded response [Source: test.md]"))
+    monkeypatch.setattr(output_guard.settings, "confidence_threshold", 0.01028770)
+
+    with (
+        patch("app.api.chat.rewrite_query", new=AsyncMock(return_value=[query])),
+        patch("app.api.chat.retrieve_and_rerank", return_value=[chunk]),
+        patch("app.api.chat.get_llm", return_value=model),
+        patch(
+            "app.guardrails.output_guard.llm_hallucination_check",
+            new=AsyncMock(return_value=False),
+        ),
+    ):
+        response = client.post(
+            "/api/v1/chat",
+            json={"query": query},
+            headers=auth_header(token),
+        )
+
+    assert response.status_code == 200
+    answer = response.json()["answer"]
+    if expected_fallback:
+        assert answer == LOW_CONFIDENCE_RESPONSE
+    else:
+        assert answer == "Grounded response [Source: test.md]"
+
+
 def test_chat_retries_groq_rate_limit_once_and_caps_wait(monkeypatch):
     from types import SimpleNamespace
 

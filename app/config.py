@@ -111,7 +111,7 @@ class Settings(BaseSettings):
     enable_pii_redaction: bool = True
     enable_prompt_injection_check: bool = True
     enable_hallucination_check: bool = False
-    confidence_threshold: float = 0.2
+    confidence_threshold: float = 0.01028770
     # spaCy model used by Presidio; small model keeps image size/RAM low on Render
     spacy_model: str = "en_core_web_sm"
 

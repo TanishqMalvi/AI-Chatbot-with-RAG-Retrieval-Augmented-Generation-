@@ -13,6 +13,7 @@ import re
 import time
 from dataclasses import dataclass
 from functools import lru_cache
+from math import exp
 from typing import Any
 
 import structlog
@@ -68,11 +69,14 @@ def _get_cross_encoder():
         raise RuntimeError("The reranker failed during startup.") from _reranker_initialization_error
 
     from sentence_transformers import CrossEncoder  # type: ignore
+    from torch.nn import Identity
 
     logger.info("loading_reranker_model", model=settings.reranker_model)
+
     return CrossEncoder(
         settings.reranker_model,
         local_files_only=settings.reranker_local_files_only,
+        default_activation_function=Identity(),
     )
 
 
@@ -242,10 +246,10 @@ def rerank(
     top_n: int | None = None,
 ) -> list[RetrievedChunk]:
     """
-    Rerank retrieved chunks using a cross-encoder model.
+    Rerank chunks and assign sigmoid-normalized cross-encoder scores.
 
     Blueprint Â§7: cross-encoder/ms-marco-MiniLM-L-6-v2.
-    Falls back to score-sorted ordering if the model is unavailable.
+    Raises a runtime error if the model is unavailable.
     """
     n = top_n or settings.rerank_top_n
     if not chunks:
@@ -256,19 +260,26 @@ def rerank(
     try:
         cross_encoder = _get_cross_encoder()
         pairs = [(query, c.chunk_text) for c in chunks]
-        scores = cross_encoder.predict(pairs).tolist()
+        scores = [float(score) for score in cross_encoder.predict(pairs).tolist()]
     except Exception as exc:
         logger.error("reranking_failed", error_type=type(exc).__name__)
         raise RuntimeError("The reranking model is unavailable.") from exc
 
+    normalized_scores = [
+        1.0 / (1.0 + exp(-score)) if score >= 0 else exp(score) / (1.0 + exp(score))
+        for score in scores
+    ]
+
     ranked = sorted(
-        zip(chunks, scores),
-        key=lambda x: x[1],
+        zip(chunks, scores, normalized_scores),
+        key=lambda item: item[2],
         reverse=True,
     )
     reranked = []
-    for chunk, score in ranked[:n]:
-        chunk.rerank_score = float(score)
+    for chunk, raw_score, normalized_score in ranked:
+        chunk.rerank_score = raw_score
+        chunk.score = normalized_score
+    for chunk, _, _ in ranked[:n]:
         reranked.append(chunk)
     logger.debug(
         "chat_stage_timing",

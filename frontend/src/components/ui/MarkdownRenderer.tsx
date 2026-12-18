@@ -3,6 +3,7 @@ import ReactMarkdown from "react-markdown";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { atomDark } from "react-syntax-highlighter/dist/esm/styles/prism";
 import remarkGfm from "remark-gfm";
+import { normalizeMarkdownContent } from "./markdownUtils";
 
 interface MarkdownRendererProps {
   content: string;
@@ -12,7 +13,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
   content,
 }) => {
   const memoizedContent = useMemo(
-    () => content.replace(/\[Source:[^\]]+\]/gi, "").trim(),
+    () => normalizeMarkdownContent(content),
     [content],
   );
 

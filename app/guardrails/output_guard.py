@@ -56,20 +56,19 @@ def enforce_citations(answer: str, chunks: list[RetrievedChunk]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Confidence scoring based on retrieval scores
+# Confidence scoring based on normalized reranker scores
 # ---------------------------------------------------------------------------
 
 
 def compute_confidence(chunks: list[RetrievedChunk]) -> float:
     """
-    Estimate answer confidence from the top retrieved relevance scores.
+    Return the highest normalized reranker score among the retrieved chunks.
 
     Returns a float in [0, 1].
     """
     if not chunks:
         return 0.0
-    top_scores = [max(0.0, min(1.0, c.score)) for c in chunks[:3]]
-    return sum(top_scores) / len(top_scores)
+    return max(c.score for c in chunks)
 
 
 def is_low_confidence(chunks: list[RetrievedChunk]) -> bool:

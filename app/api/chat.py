@@ -39,7 +39,7 @@ from app.guardrails.output_guard import (
     validate_output,
 )
 from app.retrieval.query_rewriter import rewrite_query
-from app.retrieval.retriever import retrieve_and_rerank
+from app.retrieval.retriever import RetrievedChunk, retrieve_and_rerank
 from app.security.rate_limit import limit_chat
 
 logger = structlog.get_logger(__name__)
@@ -65,6 +65,22 @@ def _format_history(history: list[dict[str, str]]) -> str:
         content = redact_pii(turn["content"])[0] if role == "user" else turn["content"]
         parts.append(f'<turn role="{role}">{json.dumps(content)}</turn>')
     return "\n".join(parts) if parts else "None"
+
+
+def _build_sources(chunks: list[RetrievedChunk]) -> list[SourceChunk]:
+    sources_by_filename: dict[str, SourceChunk] = {}
+    for chunk in chunks:
+        filename = str(chunk.metadata.get("filename") or chunk.metadata.get("doc_id") or "unknown")
+        source = SourceChunk(
+            doc_id=str(chunk.metadata.get("doc_id") or ""),
+            filename=filename,
+            section=str(chunk.metadata.get("section") or ""),
+            score=round(chunk.score, 4),
+        )
+        current = sources_by_filename.get(filename)
+        if current is None or source.score > current.score:
+            sources_by_filename[filename] = source
+    return sorted(sources_by_filename.values(), key=lambda source: source.score, reverse=True)
 
 
 def _provider_response_details(exc: BaseException) -> tuple[int | None, Any]:
@@ -437,15 +453,7 @@ async def chat(
         request_id=request_id,
     )
 
-    sources = [
-        SourceChunk(
-            doc_id=str(c.metadata.get("doc_id") or ""),
-            filename=str(c.metadata.get("filename") or c.metadata.get("doc_id") or ""),
-            section=str(c.metadata.get("section") or ""),
-            score=round(c.score, 4),
-        )
-        for c in chunks
-    ]
+    sources = _build_sources(chunks)
 
     return ChatResponse(
         answer=final_answer,
@@ -573,15 +581,7 @@ async def chat_stream(
             HumanMessage(content=clean_query),
         ]
 
-        sources = [
-            SourceChunk(
-                doc_id=str(c.metadata.get("doc_id") or ""),
-                filename=str(c.metadata.get("filename") or c.metadata.get("doc_id") or ""),
-                section=str(c.metadata.get("section") or ""),
-                score=round(c.score, 4),
-            )
-            for c in chunks
-        ]
+        sources = _build_sources(chunks)
 
         yield _sse_event("metadata", {"request_id": request_id, "sources": [s.model_dump() for s in sources]})
 

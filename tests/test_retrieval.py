@@ -69,6 +69,33 @@ def test_rerank_empty_chunks():
     assert result == []
 
 
+def test_rerank_scores_are_sigmoid_normalized_and_match_rank(monkeypatch):
+    from app.retrieval import retriever
+
+    class Predictions(list):
+        def tolist(self):
+            return list(self)
+
+    class FakeCrossEncoder:
+        def predict(self, _pairs):
+            return Predictions([-2.0, 0.0, 2.0])
+
+    chunks = [
+        RetrievedChunk("c1", "text1", 0.8, {}),
+        RetrievedChunk("c2", "text2", 0.7, {}),
+        RetrievedChunk("c3", "text3", 0.6, {}),
+    ]
+    monkeypatch.setattr(retriever, "_get_cross_encoder", lambda: FakeCrossEncoder())
+
+    ranked = rerank("test query", chunks, top_n=2)
+
+    assert [chunk.chunk_id for chunk in ranked] == ["c3", "c2"]
+    assert ranked[0].score == pytest.approx(0.880797, abs=1e-6)
+    assert ranked[1].score == pytest.approx(0.5, abs=1e-6)
+    assert ranked[0].rerank_score == 2.0
+    assert chunks[0].score == pytest.approx(0.119203, abs=1e-6)
+
+
 def test_retrieval_applies_role_specific_acl_filters(monkeypatch):
     from app.retrieval import retriever
 
