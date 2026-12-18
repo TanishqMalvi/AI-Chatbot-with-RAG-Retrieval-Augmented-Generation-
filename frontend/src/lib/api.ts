@@ -1,10 +1,55 @@
 import axios from "axios";
 
-// API base URL comes ONLY from NEXT_PUBLIC_API_URL (see frontend/.env.example).
-// Empty string = same-origin (Next.js rewrites proxy /api/* and /health to the
-// backend via API_URL server-side — see next.config.js). Never hardcode localhost.
-const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/+$/, "");
+export function resolveApiBaseUrl(
+  value: string | undefined,
+  isProduction: boolean,
+): { baseUrl: string; error?: string } {
+  const rawUrl = value?.trim() || "";
+  if (!rawUrl) {
+    return isProduction
+      ? {
+          baseUrl: "",
+          error:
+            "NEXT_PUBLIC_API_URL is missing. Set it to the HTTPS backend URL in Netlify and redeploy.",
+        }
+      : { baseUrl: "" };
+  }
+
+  try {
+    const url = new URL(rawUrl);
+    if (!["http:", "https:"].includes(url.protocol) || !url.host || url.username || url.password) {
+      throw new Error("expected an absolute HTTP(S) URL without credentials");
+    }
+    if (url.search || url.hash) {
+      throw new Error("query strings and fragments are not allowed");
+    }
+    if (isProduction && url.protocol !== "https:") {
+      throw new Error("production backend URLs must use HTTPS");
+    }
+    return { baseUrl: rawUrl.replace(/\/+$/, "") };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "invalid URL";
+    return {
+      baseUrl: "",
+      error: `Invalid NEXT_PUBLIC_API_URL (${reason}). Set it to the HTTPS backend URL in Netlify and redeploy.`,
+    };
+  }
+}
+
+const apiConfiguration = resolveApiBaseUrl(
+  process.env.NEXT_PUBLIC_API_URL,
+  process.env.NODE_ENV === "production",
+);
+const API_BASE = apiConfiguration.baseUrl;
 const BACKEND_CONNECTED_EVENT = "healthtech:backend-connected";
+
+if (apiConfiguration.error && typeof window !== "undefined") {
+  console.error(apiConfiguration.error);
+}
+
+export function getApiConfigurationError(): string | undefined {
+  return apiConfiguration.error;
+}
 
 function markBackendConnected() {
   if (typeof window !== "undefined") {
@@ -18,6 +63,9 @@ export const apiClient = axios.create({
 });
 
 apiClient.interceptors.request.use((config) => {
+  if (apiConfiguration.error) {
+    return Promise.reject(new Error(apiConfiguration.error));
+  }
   if (typeof window !== "undefined") {
     const token = localStorage.getItem("access_token");
     if (token) config.headers.Authorization = `Bearer ${token}`;
@@ -205,6 +253,10 @@ export const chatApi = {
     externalSignal?: AbortSignal,
   ): AbortController => {
     const controller = new AbortController();
+    if (apiConfiguration.error) {
+      callbacks.onError(apiConfiguration.error);
+      return controller;
+    }
     if (externalSignal) {
       if (externalSignal.aborted) controller.abort();
       else externalSignal.addEventListener("abort", () => controller.abort(), { once: true });

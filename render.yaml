@@ -1,5 +1,6 @@
 # Render Blueprint — backend API service.
-# Frontend (Next.js) is deployed separately on Vercel; see README.
+# Frontend (Next.js) is deployed separately; see README.
+# The free 512 MB plan does not fit the in-memory models (~600 MB idle); use 2 GB.
 # Free tier: disk is ephemeral, so CHROMA_PERSIST_DIR lives on the app disk and
 # /data is auto-ingested on startup when the collection is empty (see app/main.py).
 # To persist across deploys, upgrade to a paid plan and attach a persistent disk
@@ -8,7 +9,7 @@ services:
   - type: web
     name: healthtech-rag-api
     runtime: docker
-    plan: free
+    plan: standard
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /ready
@@ -19,12 +20,18 @@ services:
         value: groq
       - key: GROQ_API_KEY
         sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-20b
       - key: JWT_SECRET_KEY
         sync: false
       - key: REDIS_URL
         sync: false
       - key: FRONTEND_ORIGINS
         sync: false
+      - key: ALLOW_NETLIFY_DEPLOY_PREVIEWS
+        value: "false"
+      - key: NETLIFY_SITE_NAME
+        value: ""
       - key: EMBEDDING_PROVIDER
         value: fastembed
       - key: FASTEMBED_MODEL
@@ -39,9 +46,17 @@ services:
         value: /app/data
       - key: SPACY_MODEL
         value: en_core_web_sm
+      - key: MAX_OUTPUT_TOKENS
+        value: "1024"
+      - key: CONFIDENCE_THRESHOLD
+        value: "0.01028770"
       - key: ADMIN_EMAIL
         sync: false
       - key: ADMIN_PASSWORD
+        sync: false
+      - key: DEMO_USER_EMAIL
+        sync: false
+      - key: DEMO_USER_PASSWORD
         sync: false
       - key: INGEST_WEBHOOK_SECRET
         sync: false

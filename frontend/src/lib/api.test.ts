@@ -1,4 +1,24 @@
-import { classifyError } from "./api";
+import { classifyError, resolveApiBaseUrl } from "./api";
+
+describe("resolveApiBaseUrl", () => {
+  it("normalizes an absolute backend URL", () => {
+    expect(resolveApiBaseUrl("https://api.example.test///", true)).toEqual({
+      baseUrl: "https://api.example.test",
+    });
+  });
+
+  it("allows an unset URL only in local development", () => {
+    expect(resolveApiBaseUrl(undefined, false)).toEqual({ baseUrl: "" });
+    expect(resolveApiBaseUrl(undefined, true).error).toMatch(/NEXT_PUBLIC_API_URL is missing/);
+  });
+
+  it.each(["api.example.test", "http://api.example.test", "javascript:alert(1)"])(
+    "rejects invalid production backend URL %s",
+    (url) => {
+      expect(resolveApiBaseUrl(url, true).error).toMatch(/Invalid NEXT_PUBLIC_API_URL/);
+    },
+  );
+});
 
 describe("classifyError", () => {
   it.each([

@@ -2,7 +2,13 @@
 import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Bot, LoaderCircle, Send, Square } from "lucide-react";
-import { authApi, chatApi, classifyError, healthApi } from "../../lib/api";
+import {
+  authApi,
+  chatApi,
+  classifyError,
+  getApiConfigurationError,
+  healthApi,
+} from "../../lib/api";
 import { Sidebar } from "../../components/ui/Sidebar";
 import { GlassCard } from "../../components/ui/GlassCard";
 import { MessageBubble } from "../../components/ui/MessageBubble";
@@ -31,6 +37,7 @@ const SUGGESTIONS = [
 ];
 
 export default function ChatPage() {
+  const apiConfigurationError = getApiConfigurationError();
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -428,6 +435,11 @@ export default function ChatPage() {
             gap: 16,
           }}
         >
+          {apiConfigurationError && (
+            <div role="alert" style={{ color: "#FF8A9B", padding: "12px 16px" }}>
+              {apiConfigurationError}
+            </div>
+          )}
           <AnimatePresence>
             {messages.length === 0 && !isLoading && (
               <motion.div

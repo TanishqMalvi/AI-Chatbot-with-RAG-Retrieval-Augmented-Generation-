@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.ingestion import pipeline
 from app.ingestion.chunker import Chunk, chunk_text, split_into_semantic_sections
 from app.ingestion.loader import _clean_text, load_markdown, load_txt
 
@@ -50,6 +51,23 @@ def test_load_markdown(tmp_path):
     text = load_markdown(p)
     assert "Section 1" in text
     assert "More text" in text
+
+
+def test_ingest_directory_skips_evaluation_readme(tmp_path, monkeypatch):
+    (tmp_path / "eval_readme.txt").write_text("Evaluation instructions", encoding="utf-8")
+    (tmp_path / "knowledge.md").write_text("Knowledge document", encoding="utf-8")
+    ingested = []
+
+    def fake_ingest_file(path, metadata=None):
+        ingested.append(path.name)
+        return 1
+
+    monkeypatch.setattr(pipeline, "ingest_file", fake_ingest_file)
+
+    result = pipeline.ingest_directory(tmp_path)
+
+    assert ingested == ["knowledge.md"]
+    assert result == {"knowledge.md": 1}
 
 
 # ---------------------------------------------------------------------------

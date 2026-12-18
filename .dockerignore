@@ -15,6 +15,9 @@ frontend/.next
 frontend/.env*
 .next
 chroma_db
+chroma_eval_tmp
+*.db
+eval_results*.json
 db
 logs
 healthtech_rag.db

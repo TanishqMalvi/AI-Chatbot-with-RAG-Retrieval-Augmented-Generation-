@@ -138,6 +138,16 @@ def _is_timeout_error(exc: BaseException) -> bool:
 def _provider_error_details(exc: BaseException) -> tuple[int, dict[str, str]]:
     status_code, headers = _provider_response_details(exc)
     retry_after = _retry_after_seconds(headers)
+    if settings.llm_provider == "groq" and (
+        status_code == 404 or "notfound" in type(exc).__name__.replace("_", "").lower()
+    ):
+        return 503, {
+            "code": "model_unavailable",
+            "message": (
+                "The configured Groq model is unavailable. Check GROQ_MODEL against "
+                "GET https://api.groq.com/openai/v1/models."
+            ),
+        }
     if status_code == 429:
         if retry_after is not None:
             seconds = max(1, math.ceil(retry_after))
@@ -417,7 +427,13 @@ async def chat(
         ai_message = await _ainvoke_with_groq_retry(llm, messages)
         raw_answer = ai_message.content if isinstance(ai_message.content, str) else str(ai_message.content)
     except Exception as exc:
-        status_code, _ = _provider_error_details(exc)
+        status_code, error = _provider_error_details(exc)
+        if error["code"] == "model_unavailable":
+            logger.error(
+                "groq_model_unavailable",
+                model=settings.groq_model,
+                models_endpoint="https://api.groq.com/openai/v1/models",
+            )
         logger.error(
             "llm_generation_failed",
             error_type=type(exc).__name__,
@@ -636,6 +652,12 @@ async def chat_stream(
                     yield _sse_event("token", {"content": delta})
         except Exception as exc:
             status_code, error = _provider_error_details(exc)
+            if error["code"] == "model_unavailable":
+                logger.error(
+                    "groq_model_unavailable",
+                    model=settings.groq_model,
+                    models_endpoint="https://api.groq.com/openai/v1/models",
+                )
             logger.error(
                 "llm_stream_failed",
                 error_type=type(exc).__name__,

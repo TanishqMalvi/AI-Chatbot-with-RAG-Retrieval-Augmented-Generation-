@@ -21,6 +21,7 @@ from app.vectordb.client import get_vector_store
 
 logger = structlog.get_logger(__name__)
 settings = get_settings()
+_IGNORED_INGEST_FILENAMES = {"eval_readme.txt"}
 
 
 def _doc_id_from_path(file_path: Path) -> str:
@@ -97,6 +98,9 @@ def ingest_directory(
 
     for file_path in sorted(directory.glob(glob_pattern)):
         if file_path.suffix.lower() not in supported_extensions:
+            continue
+        if file_path.name in _IGNORED_INGEST_FILENAMES:
+            logger.info("ingestion_file_ignored", filename=file_path.name)
             continue
         if not file_path.is_file():
             continue

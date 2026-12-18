@@ -19,7 +19,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.api import auth, chat, health, ingest
-from app.config import get_settings, validate_required_env
+from app.config import (
+    get_settings,
+    netlify_preview_origin_regex,
+    parse_frontend_origins,
+    validate_required_env,
+)
 from app.database import init_db
 from app.generation.llm import initialize_llm
 
@@ -42,9 +47,14 @@ def validate_security_settings() -> None:
         raise RuntimeError("JWT_ACCESS_TOKEN_EXPIRE_MINUTES must be between 1 and 30.")
     if settings.jwt_algorithm != "HS256":
         raise RuntimeError("JWT_ALGORITHM must be HS256.")
-    admin_password_bytes = settings.admin_password.encode("utf-8")
-    if settings.admin_email and not 12 <= len(admin_password_bytes) <= 72:
-        raise RuntimeError("ADMIN_PASSWORD must be between 12 and 72 UTF-8 bytes.")
+    for label, email, password in (
+        ("ADMIN", settings.admin_email, settings.admin_password),
+        ("DEMO_USER", settings.demo_user_email, settings.demo_user_password),
+    ):
+        if bool(email) != bool(password):
+            raise RuntimeError(f"{label}_EMAIL and {label}_PASSWORD must be set together.")
+        if password and not 12 <= len(password.encode("utf-8")) <= 72:
+            raise RuntimeError(f"{label}_PASSWORD must be between 12 and 72 UTF-8 bytes.")
 
 
 class UploadBodyLimitMiddleware:
@@ -169,6 +179,28 @@ async def lifespan(application: FastAPI):
             "See .env.example / render.yaml for the full list."
         )
     validate_security_settings()
+    llm_model = {
+        "groq": settings.groq_model,
+        "openai": settings.openai_chat_model,
+        "anthropic": settings.anthropic_model,
+        "gemini": settings.gemini_model,
+        "openrouter": settings.openrouter_model,
+    }[settings.llm_provider]
+    embedding_model = {
+        "fastembed": settings.fastembed_model,
+        "huggingface": settings.huggingface_embedding_model,
+        "openai": settings.openai_embedding_model,
+        "ollama": settings.ollama_model,
+    }[settings.embedding_provider]
+    logger.info(
+        "configured_models",
+        llm_provider=settings.llm_provider,
+        llm_model=llm_model,
+        embedding_provider=settings.embedding_provider,
+        embedding_model=embedding_model,
+        reranker_model=settings.reranker_model,
+        spacy_model=settings.spacy_model,
+    )
     application.state.starting = True
     application.state.component_status = {
         "llm": {"status": "starting"},
@@ -262,17 +294,34 @@ app.add_middleware(
 # ---------------------------------------------------------------------------
 # CORS
 # ---------------------------------------------------------------------------
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
-        origin.strip()
-        for origin in settings.frontend_origins.split(",")
-        if origin.strip()
-    ],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+def configure_cors(application: FastAPI) -> None:
+    try:
+        cors_origins = parse_frontend_origins(settings.frontend_origins)
+    except ValueError as exc:
+        logger.error("invalid_frontend_origins", error=str(exc))
+        cors_origins = []
+
+    try:
+        cors_origin_regex = (
+            netlify_preview_origin_regex(settings.netlify_site_name)
+            if settings.allow_netlify_deploy_previews
+            else None
+        )
+    except ValueError as exc:
+        logger.error("invalid_netlify_preview_origin_config", error=str(exc))
+        cors_origin_regex = None
+
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_origin_regex=cors_origin_regex,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+
+configure_cors(app)
 
 # ---------------------------------------------------------------------------
 # Request ID + latency middleware
@@ -343,7 +392,7 @@ app.include_router(ingest.router, prefix="/api/v1", tags=["Ingestion"])
 
 
 def seed_admin_user() -> None:
-    """Create admin user from environment variables if no users exist."""
+    """Create configured admin and demo accounts without changing existing users."""
     import uuid
     from datetime import UTC, datetime
 
@@ -353,32 +402,28 @@ def seed_admin_user() -> None:
     from app.models.user import User
 
     settings = get_settings()
-    if not settings.admin_email or not settings.admin_password:
-        return
-
     db = SessionLocal()
     try:
-        # Check if any users exist
-        user_count = db.query(User).count()
-        if user_count > 0:
-            return
-
-        # Create admin user
-        email = settings.admin_email.lower().strip()
-        existing = get_user_by_email(db, email)
-        if existing:
-            return
-
-        user = User(
-            id=str(uuid.uuid4()),
-            email=email,
-            hashed_password=hash_password(settings.admin_password),
-            roles="admin,user",
-            created_at=datetime.now(UTC),
-        )
-        db.add(user)
-        db.commit()
-        logger.info("admin_user_seeded")
+        for email, password, roles, label in (
+            (settings.admin_email, settings.admin_password, "admin,all-employees", "admin"),
+            (settings.demo_user_email, settings.demo_user_password, "all-employees", "demo_user"),
+        ):
+            if not email or not password:
+                continue
+            normalized_email = email.lower().strip()
+            if get_user_by_email(db, normalized_email):
+                continue
+            db.add(
+                User(
+                    id=str(uuid.uuid4()),
+                    email=normalized_email,
+                    hashed_password=hash_password(password),
+                    roles=roles,
+                    created_at=datetime.now(UTC),
+                )
+            )
+            db.commit()
+            logger.info("configured_user_seeded", account_type=label)
     except Exception as exc:
         logger.error("admin_seeding_failed", error_type=type(exc).__name__)
         db.rollback()

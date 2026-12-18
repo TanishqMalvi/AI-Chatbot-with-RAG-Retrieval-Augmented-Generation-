@@ -1,6 +1,6 @@
 "use client";
 import React, { useEffect, useState } from "react";
-import { healthApi, type HealthData } from "../../lib/api";
+import { getApiConfigurationError, healthApi, type HealthData } from "../../lib/api";
 
 const LABELS: Record<string, string> = {
   llm: "LLM",
@@ -12,10 +12,12 @@ const LABELS: Record<string, string> = {
 
 /** Real service status from /health (never claims Ollama when Groq/hosted is in use). */
 export const SystemStatus = () => {
+  const apiConfigurationError = getApiConfigurationError();
   const [data, setData] = useState<HealthData | null>(null);
   const [reachable, setReachable] = useState<boolean | null>(null);
 
   useEffect(() => {
+    if (apiConfigurationError) return;
     let alive = true;
     (async () => {
       try {
@@ -28,7 +30,16 @@ export const SystemStatus = () => {
       }
     })();
     return () => { alive = false; };
-  }, []);
+  }, [apiConfigurationError]);
+
+  if (apiConfigurationError) {
+    return (
+      <div className="stat-chip" role="alert" title={apiConfigurationError}>
+        <div className="stat-dot" style={{ background: "#FF4D6A" }} />
+        <span>Backend URL is not configured</span>
+      </div>
+    );
+  }
 
   if (reachable === null) {
     return (

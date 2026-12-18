@@ -494,6 +494,25 @@ def test_provider_errors_map_to_stable_codes(provider_status, expected_status, e
 
     assert status_code == expected_status
     assert error["code"] == expected_code
+
+
+def test_groq_model_not_found_returns_actionable_error(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import chat
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "llm_provider", "groq")
+
+    class NotFoundError(Exception):
+        status_code = 404
+        response = SimpleNamespace(headers={})
+
+    status_code, error = chat._provider_error_details(NotFoundError())
+
+    assert status_code == 503
+    assert error["code"] == "model_unavailable"
+    assert "https://api.groq.com/openai/v1/models" in error["message"]
     assert isinstance(error["message"], str)
 
 
